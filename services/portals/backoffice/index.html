@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PayRoute · Back Office</title>
+  <link rel="stylesheet" href="shared/ui.css">
+</head>
+<body data-portal="backoffice">
+  <div class="app" id="shell">
+    <aside class="sidebar">
+      <div class="logo"><div class="mark">P</div><div><b>PayRoute</b><span>Back Office</span></div></div>
+      <nav class="nav">
+        <a href="#/approvals" data-nav="approvals" data-testid="nav-approvals">Approvals <span class="count hidden" id="approval-count" data-testid="approval-count"></span></a>
+        <a href="#/transactions" data-nav="transactions" data-testid="nav-transactions">Transactions</a>
+        <a href="#/reconciliation" data-nav="reconciliation" data-testid="nav-reconciliation">Reconciliation</a>
+      </nav>
+      <div class="spacer"></div>
+      <div class="foot">
+        <span class="who" id="who"></span>
+        <a id="link-console" target="_blank" rel="noopener">Orchestration Console ↗</a>
+        <a id="link-client" target="_blank" rel="noopener">Client Portal ↗</a>
+        <a href="#" id="logout" data-testid="logout">Sign out</a>
+      </div>
+    </aside>
+    <main class="view" id="view"></main>
+  </div>
+  <div id="toast"></div>
+  <script src="config.js"></script>
+  <script src="shared/ui.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,107 @@
+# PayRoute demo: `docker compose up --build` starts Postgres, the orchestrator, three mock PSPs
+# and the three portals (console, client portal, back office). All secrets here are FAKE demo values.
+x-service: &service
+  build: ./services
+  image: payroute-services:local
+  restart: unless-stopped
+
+x-psp: &psp
+  <<: *service
+  command: ["node", "dist/psp/server.js"]
+  healthcheck:
+    test: ["CMD-SHELL", "wget -qO- http://localhost:$${PORT}/health || exit 1"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+x-portal: &portal
+  <<: *service
+  command: ["node", "dist/portals/server.js"]
+  depends_on:
+    orchestrator: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD-SHELL", "wget -qO- http://localhost:$${PORT}/health || exit 1"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+x-portal-env: &portal-env
+  PUBLIC_API_URL: http://localhost:8080 # what the BROWSER uses to reach the API
+  CONSOLE_URL: http://localhost:3000
+  CLIENT_PORTAL_URL: http://localhost:3001
+  BACKOFFICE_URL: http://localhost:3002
+  ADMIN_TOKEN: demo-admin-token
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: payroute
+      POSTGRES_USER: payroute
+      POSTGRES_PASSWORD: payroute-demo
+    ports:
+      - "5433:5432" # 5433 on the host so it never clashes with a locally installed PostgreSQL
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payroute -d payroute"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  alphapay:
+    <<: *psp
+    environment: { PSP_NAME: alphapay, PORT: "8081" }
+    ports: ["8081:8081"]
+
+  betapay:
+    <<: *psp
+    environment: { PSP_NAME: betapay, PORT: "8082" }
+    ports: ["8082:8082"]
+
+  cryptopay:
+    <<: *psp
+    environment: { PSP_NAME: cryptopay, PORT: "8083" }
+    ports: ["8083:8083"]
+
+  orchestrator:
+    <<: *service
+    command: ["node", "dist/orchestrator/server.js"]
+    environment:
+      PORT: "8080"
+      DATABASE_URL: postgres://payroute:payroute-demo@postgres:5432/payroute
+      ORCHESTRATOR_PUBLIC_URL: http://orchestrator:8080 # what the PSPs use for webhooks
+      PUBLIC_API_URL: http://localhost:8080
+      ALPHAPAY_URL: http://alphapay:8081
+      BETAPAY_URL: http://betapay:8082
+      CRYPTOPAY_URL: http://cryptopay:8083
+      PSP_TIMEOUT_MS: "1500"
+      ADMIN_TOKEN: demo-admin-token
+      ADMIN_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://localhost:3002,http://127.0.0.1:3002
+      DEMO_BRAND_ORIGINS: http://localhost:3001,http://127.0.0.1:3001
+      DEMO_BRAND_CALLBACK_URL: http://client-portal:3001/callbacks
+      DEMO_MODE: "true"
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      alphapay: { condition: service_healthy }
+      betapay: { condition: service_healthy }
+      cryptopay: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  console:
+    <<: *portal
+    environment: { <<: *portal-env, PORTAL: console, PORT: "3000" }
+    ports: ["3000:3000"]
+
+  client-portal:
+    <<: *portal
+    environment: { <<: *portal-env, PORTAL: client, PORT: "3001" }
+    ports: ["3001:3001"]
+
+  backoffice:
+    <<: *portal
+    environment: { <<: *portal-env, PORTAL: backoffice, PORT: "3002" }
+    ports: ["3002:3002"]

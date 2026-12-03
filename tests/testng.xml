@@ -1,0 +1,27 @@
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+<!-- Tests run sequentially on purpose: PSP failure modes are global switches on the simulators. -->
+<suite name="PayRoute Regression" verbose="1">
+    <listeners>
+        <listener class-name="com.payroute.tests.reporting.ExtentTestListener"/>
+    </listeners>
+    <test name="API">
+        <classes>
+            <class name="com.payroute.tests.api.PspOAuthTest"/>
+            <class name="com.payroute.tests.api.BrandAccessTest"/>
+            <class name="com.payroute.tests.api.PlatformConfigTest"/>
+            <class name="com.payroute.tests.api.DepositTest"/>
+            <class name="com.payroute.tests.api.WithdrawalTest"/>
+            <class name="com.payroute.tests.api.IdempotencyTest"/>
+            <class name="com.payroute.tests.api.RoutingFailoverTest"/>
+            <class name="com.payroute.tests.api.WebhookSecurityTest"/>
+            <class name="com.payroute.tests.api.RefundTest"/>
+            <class name="com.payroute.tests.api.BrandCallbackTest"/>
+            <class name="com.payroute.tests.api.ReconciliationTest"/>
+        </classes>
+    </test>
+    <test name="UI">
+        <classes>
+            <class name="com.payroute.tests.ui.PortalsUiTest"/>
+        </classes>
+    </test>
+</suite>

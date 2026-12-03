@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Type-check services
+        working-directory: services
+        run: |
+          npm ci
+          npm run typecheck
+
+      - name: Start stack (Postgres + orchestrator + 3 mock PSPs)
+        run: docker compose up -d --build --wait --wait-timeout 180
+
+      - name: Smoke check
+        run: curl -fsS http://localhost:8080/health
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Run TestNG suite (API + Selenium UI)
+        working-directory: tests
+        run: mvn -B test
+
+      - name: Upload Extent report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: extent-report
+          path: |
+            tests/target/extent-report
+            tests/target/surefire-reports
+
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail 300
+
+      - name: Stop stack
+        if: always()
+        run: docker compose down -v

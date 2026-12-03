@@ -1,0 +1,21 @@
+# Render Blueprint: one free web service runs the whole demo at a single URL
+# (landing page, three portals, orchestrator API and the three mock PSPs). See DEPLOY.md.
+services:
+  - type: web
+    name: payroute-demo
+    runtime: node
+    plan: free
+    rootDir: services
+    buildCommand: npm ci && npm run build
+    startCommand: node dist/hosted.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: OWNER_NAME
+        value: Sivasankar N
+      - key: OWNER_LINKEDIN_URL
+        value: https://www.linkedin.com/in/sivasankar-n
+      - key: GITHUB_REPO_URL # e.g. https://github.com/<you>/payroute-demo (asked for in the Render dashboard)
+        sync: false

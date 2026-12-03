@@ -1,0 +1,412 @@
+{
+  "info": {
+    "name": "PayRoute Demo - Payment Orchestration",
+    "_postman_id": "8a5b7f0e-4c1d-4d7a-9a51-2f3c0d7b9e11",
+    "description": "Walkthrough of PayRoute: platform setup (console API) -> merchant API (brand API key) -> routing, signed webhooks, idempotency -> back-office approval and refunds -> reconciliation. Import together with PayRoute.local.postman_environment.json and run top to bottom (Collection Runner works too). All keys and secrets are fake demo values.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      { "key": "key", "value": "X-Api-Key", "type": "string" },
+      { "key": "value", "value": "{{brandApiKey}}", "type": "string" },
+      { "key": "in", "value": "header", "type": "string" }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Fresh Idempotency-Key for every request unless a request pins its own.",
+          "pm.variables.set('idempotencyKey', 'pm-' + pm.variables.replaceIn('{{$guid}}'));"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Platform setup (Orchestration Console API)",
+      "auth": {
+        "type": "apikey",
+        "apikey": [
+          { "key": "key", "value": "X-Admin-Token", "type": "string" },
+          { "key": "value", "value": "{{adminToken}}", "type": "string" },
+          { "key": "in", "value": "header", "type": "string" }
+        ]
+      },
+      "item": [
+        {
+          "name": "Health",
+          "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/health" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('orchestrator is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+          ] } }]
+        },
+        {
+          "name": "List PSP accounts (+ health)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/manage/psp-accounts" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('seeded accounts present', () => pm.expect(pm.response.json().map(a => a.id)).to.include('psa_alphapay_main'));",
+            "pm.test('secrets are masked', () => pm.response.json().forEach(a => pm.expect(a.clientSecret).to.match(/^••••/)));"
+          ] } }]
+        },
+        {
+          "name": "Get sandbox credentials from BetaPay",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/manage/psp-accounts/sandbox-credentials",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{ \"provider\": \"betapay\" }" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const c = pm.response.json();",
+            "pm.test('201 + credentials issued', () => { pm.response.to.have.status(201); pm.expect(c.clientId).to.match(/^betapay_mid_/); });",
+            "pm.collectionVariables.set('sbClientId', c.clientId);",
+            "pm.collectionVariables.set('sbClientSecret', c.clientSecret);",
+            "pm.collectionVariables.set('sbWebhookSecret', c.webhookSecret);"
+          ] } }]
+        },
+        {
+          "name": "Add PSP account (BetaPay sandbox MID)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/manage/psp-accounts",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-Operator", "value": "postman" }],
+            "body": { "mode": "raw", "raw": "{\n  \"provider\": \"betapay\",\n  \"name\": \"BetaPay · Postman MID {{$randomInt}}\",\n  \"baseUrl\": \"{{betapayUrl}}\",\n  \"clientId\": \"{{sbClientId}}\",\n  \"clientSecret\": \"{{sbClientSecret}}\",\n  \"webhookSecret\": \"{{sbWebhookSecret}}\",\n  \"supportedTypes\": [\"DEPOSIT\", \"WITHDRAWAL\"],\n  \"limits\": { \"USD\": { \"min\": 1, \"max\": 5000 } },\n  \"priority\": 5,\n  \"enabled\": true\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const a = pm.response.json();",
+            "pm.test('201 Created', () => pm.response.to.have.status(201));",
+            "pm.test('has its own webhook URL', () => pm.expect(a.webhookUrl).to.include('/webhooks/' + a.id));",
+            "pm.collectionVariables.set('newAccountId', a.id);"
+          ] } }]
+        },
+        {
+          "name": "Create brand (allowed origin + callback URL + PSPs)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/manage/brands",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-Operator", "value": "postman" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Postman Brand {{$randomInt}}\",\n  \"allowedOrigins\": [\"https://www.postman-brand.example\", \"http://localhost:3001\"],\n  \"callbackUrl\": \"http://localhost:3001/callbacks\",\n  \"pspAccountIds\": [\"{{newAccountId}}\", \"psa_alphapay_main\"]\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const b = pm.response.json();",
+            "pm.test('API key returned once', () => pm.expect(b.apiKey).to.match(/^pk_test_/));",
+            "pm.collectionVariables.set('newBrandApiKey', b.apiKey);"
+          ] } }]
+        },
+        {
+          "name": "New brand deposits through the new PSP account",
+          "request": {
+            "auth": { "type": "apikey", "apikey": [
+              { "key": "key", "value": "X-Api-Key", "type": "string" },
+              { "key": "value", "value": "{{newBrandApiKey}}", "type": "string" },
+              { "key": "in", "value": "header", "type": "string" } ] },
+            "method": "POST",
+            "url": "{{baseUrl}}/payments/deposit",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }],
+            "body": { "mode": "raw", "raw": "{ \"amount\": 42, \"currency\": \"USD\", \"customerId\": \"pm-new-brand\" }" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('routed to the new account (priority 5)', () => pm.expect(pm.response.json().pspAccountId).to.eql(pm.collectionVariables.get('newAccountId')));"
+          ] } }]
+        }
+      ]
+    },
+    {
+      "name": "2. Merchant API (brand: Acme Trading)",
+      "item": [
+        {
+          "name": "Who am I",
+          "request": { "method": "GET", "url": "{{baseUrl}}/brand" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('Acme Trading', () => pm.expect(pm.response.json().name).to.eql('Acme Trading'));"
+          ] } }]
+        },
+        {
+          "name": "Payment methods for 100 USD deposit",
+          "request": { "method": "GET", "url": "{{baseUrl}}/payment-methods?type=DEPOSIT&currency=USD&amount=100" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('three PSP accounts', () => pm.expect(pm.response.json().data).to.have.length(3));"
+          ] } }]
+        },
+        {
+          "name": "Deposit 100 USD (Auto routing -> AlphaPay)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payments/deposit",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{depositKey}}" }],
+            "body": { "mode": "raw", "raw": "{\n  \"amount\": 100,\n  \"currency\": \"USD\",\n  \"customerId\": \"cust-postman\",\n  \"description\": \"Postman demo deposit\"\n}" }
+          },
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+              "pm.collectionVariables.set('depositKey', 'pm-dep-' + pm.variables.replaceIn('{{$guid}}'));"
+            ] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "const p = pm.response.json();",
+              "pm.test('201 + PENDING at AlphaPay', () => { pm.response.to.have.status(201); pm.expect(p.status).to.eql('PENDING'); pm.expect(p.pspAccountId).to.eql('psa_alphapay_main'); });",
+              "pm.collectionVariables.set('paymentId', p.id);",
+              "pm.collectionVariables.set('pspReference', p.pspReference);"
+            ] } }
+          ]
+        },
+        {
+          "name": "Replay same deposit (idempotent)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payments/deposit",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{depositKey}}" }],
+            "body": { "mode": "raw", "raw": "{\n  \"amount\": 100,\n  \"currency\": \"USD\",\n  \"customerId\": \"cust-postman\",\n  \"description\": \"Postman demo deposit\"\n}" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('replayed, same payment id', () => {",
+            "  pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('true');",
+            "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('paymentId'));",
+            "});"
+          ] } }]
+        },
+        {
+          "name": "Get payment (settled by signed webhook)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/payments/{{paymentId}}" },
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["setTimeout(() => {}, 1000);"] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "const p = pm.response.json();",
+              "pm.test('SUCCESS', () => pm.expect(p.status).to.eql('SUCCESS'));",
+              "pm.test('history CREATED -> PENDING -> SUCCESS', () => pm.expect(p.events.map(e => e.to)).to.eql(['CREATED','PENDING','SUCCESS']));"
+            ] } }
+          ]
+        },
+        {
+          "name": "Deposit with chosen PSP (BetaPay)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payments/deposit",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }],
+            "body": { "mode": "raw", "raw": "{ \"amount\": 30, \"currency\": \"USD\", \"pspAccountId\": \"psa_betapay_main\" }" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('SELECTED routing to BetaPay', () => { const p = pm.response.json(); pm.expect(p.routingMode).to.eql('SELECTED'); pm.expect(p.pspAccountId).to.eql('psa_betapay_main'); });"
+          ] } }]
+        },
+        {
+          "name": "Deposit 135,000 KRW (CryptoPay, settles in USD)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payments/deposit",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }],
+            "body": { "mode": "raw", "raw": "{ \"amount\": 135000, \"currency\": \"KRW\" }" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('routed to CryptoPay', () => pm.expect(pm.response.json().psp).to.eql('cryptopay'));"
+          ] } }]
+        },
+        {
+          "name": "Request withdrawal 50 EUR (waits for approval)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/payments/withdrawal",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }],
+            "body": { "mode": "raw", "raw": "{ \"amount\": 50, \"currency\": \"EUR\", \"customerId\": \"cust-postman\" }" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const p = pm.response.json();",
+            "pm.test('AWAITING_APPROVAL', () => pm.expect(p.status).to.eql('AWAITING_APPROVAL'));",
+            "pm.collectionVariables.set('withdrawalId', p.id);"
+          ] } }]
+        },
+        {
+          "name": "Call from a foreign origin (403)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/brand",
+            "header": [{ "key": "Origin", "value": "https://phishing-copy.example" }]
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('403 ORIGIN_NOT_ALLOWED', () => { pm.response.to.have.status(403); pm.expect(pm.response.json().error.code).to.eql('ORIGIN_NOT_ALLOWED'); });"
+          ] } }]
+        }
+      ]
+    },
+    {
+      "name": "3. PSP webhooks",
+      "item": [
+        {
+          "name": "Webhook without signature (401)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "url": "{{baseUrl}}/webhooks/psa_alphapay_main",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{ \"merchantReference\": \"{{paymentId}}\", \"pspReference\": \"{{pspReference}}\", \"status\": \"FAILED\", \"amount\": 100, \"currency\": \"USD\" }" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('401 MISSING_SIGNATURE', () => { pm.response.to.have.status(401); pm.expect(pm.response.json().error.message).to.eql('MISSING_SIGNATURE'); });"
+          ] } }]
+        },
+        {
+          "name": "Correctly signed webhook (HMAC-SHA256)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "url": "{{baseUrl}}/webhooks/psa_alphapay_main",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-PayRoute-Signature", "value": "{{webhookSignature}}" }],
+            "body": { "mode": "raw", "raw": "{\"merchantReference\":\"{{paymentId}}\",\"pspReference\":\"{{pspReference}}\",\"status\":\"SUCCESS\",\"amount\":100,\"currency\":\"USD\"}" }
+          },
+          "event": [
+            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": [
+              "// Sign exactly the bytes that will be sent: t=<unix>,v1=hex(HMAC_SHA256(secret, t + '.' + body))",
+              "const body = pm.variables.replaceIn(pm.request.body.raw);",
+              "const t = Math.floor(Date.now() / 1000);",
+              "const v1 = CryptoJS.HmacSHA256(t + '.' + body, pm.environment.get('alphapayWebhookSecret')).toString(CryptoJS.enc.Hex);",
+              "pm.variables.set('webhookSignature', `t=${t},v1=${v1}`);"
+            ] } },
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('accepted; already settled so it is a no-op', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().result).to.be.oneOf(['APPLIED', 'DUPLICATE_IGNORED']); });"
+            ] } }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Back Office (management API)",
+      "auth": {
+        "type": "apikey",
+        "apikey": [
+          { "key": "key", "value": "X-Admin-Token", "type": "string" },
+          { "key": "value", "value": "{{adminToken}}", "type": "string" },
+          { "key": "in", "value": "header", "type": "string" }
+        ]
+      },
+      "item": [
+        {
+          "name": "Approvals queue",
+          "request": { "method": "GET", "url": "{{baseUrl}}/manage/payments?status=AWAITING_APPROVAL" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('our withdrawal is waiting', () => pm.expect(pm.response.json().data.map(p => p.id)).to.include(pm.collectionVariables.get('withdrawalId')));"
+          ] } }]
+        },
+        {
+          "name": "Approve withdrawal",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/manage/payments/{{withdrawalId}}/approve",
+            "header": [{ "key": "X-Operator", "value": "postman.ops" }]
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const p = pm.response.json();",
+            "pm.test('routed (PENDING) and approver recorded', () => { pm.expect(p.status).to.eql('PENDING'); pm.expect(p.approval.decidedBy).to.eql('postman.ops'); });"
+          ] } }]
+        },
+        {
+          "name": "Partial refund 40 USD",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/manage/payments/{{paymentId}}/refund",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }, { "key": "X-Operator", "value": "postman.ops" }],
+            "body": { "mode": "raw", "raw": "{ \"amount\": 40 }" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const r = pm.response.json();",
+            "pm.test('201 + still SUCCESS with 40 refunded', () => { pm.response.to.have.status(201); pm.expect(r.payment.status).to.eql('SUCCESS'); pm.expect(r.payment.refundedAmount).to.eql(40); });"
+          ] } }]
+        },
+        {
+          "name": "Refund more than remaining (422)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/manage/payments/{{paymentId}}/refund",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }],
+            "body": { "mode": "raw", "raw": "{ \"amount\": 75 }" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.test('422 REFUND_EXCEEDS_REMAINING', () => { pm.response.to.have.status(422); pm.expect(pm.response.json().error.code).to.eql('REFUND_EXCEEDS_REMAINING'); });"
+          ] } }]
+        },
+        {
+          "name": "Transaction detail (history, refunds, callbacks)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/manage/payments/{{paymentId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const p = pm.response.json();",
+            "pm.test('refund recorded with operator', () => pm.expect(p.refunds[0].initiatedBy).to.eql('backoffice:postman.ops'));",
+            "pm.test('brand was notified', () => pm.expect(p.notifications.length).to.be.above(0));"
+          ] } }]
+        },
+        {
+          "name": "Failover demo: AlphaPay -> HTTP_500",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "url": "{{alphapayUrl}}/_sim/mode",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{ \"mode\": \"HTTP_500\" }" }
+          }
+        },
+        {
+          "name": "Deposit while AlphaPay is down (fails over to BetaPay)",
+          "request": {
+            "auth": { "type": "apikey", "apikey": [
+              { "key": "key", "value": "X-Api-Key", "type": "string" },
+              { "key": "value", "value": "{{brandApiKey}}", "type": "string" },
+              { "key": "in", "value": "header", "type": "string" } ] },
+            "method": "POST",
+            "url": "{{baseUrl}}/payments/deposit",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }],
+            "body": { "mode": "raw", "raw": "{ \"amount\": 20, \"currency\": \"USD\" }" }
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const p = pm.response.json();",
+            "pm.test('AlphaPay 5xx then BetaPay accepted', () => { pm.expect(p.psp).to.eql('betapay'); pm.expect(p.routingAttempts.map(a => a.outcome)).to.eql(['HTTP_5XX', 'ACCEPTED']); });"
+          ] } }]
+        },
+        {
+          "name": "Reset simulators + circuit breakers",
+          "request": { "method": "POST", "url": "{{baseUrl}}/manage/psps/health/reset" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "pm.sendRequest({ url: pm.environment.get('alphapayUrl') + '/_sim/reset', method: 'POST' });"
+          ] } }]
+        },
+        {
+          "name": "Daily reconciliation",
+          "request": { "method": "GET", "url": "{{baseUrl}}/manage/reconciliation/daily" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+            "const r = pm.response.json();",
+            "pm.test('report has a summary', () => pm.expect(r.summary).to.have.keys('matched', 'inFlight', 'mismatched'));"
+          ] } }]
+        }
+      ]
+    },
+    {
+      "name": "5. PSP OAuth token (client credentials)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "url": "{{alphapayUrl}}/oauth/token",
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            { "key": "grant_type", "value": "client_credentials" },
+            { "key": "client_id", "value": "{{alphapayClientId}}" },
+            { "key": "client_secret", "value": "{{alphapayClientSecret}}" }
+          ]
+        }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Bearer token issued', () => pm.expect(pm.response.json().token_type).to.eql('Bearer'));"
+      ] } }]
+    }
+  ],
+  "variable": [
+    { "key": "paymentId", "value": "" },
+    { "key": "pspReference", "value": "" },
+    { "key": "depositKey", "value": "" },
+    { "key": "withdrawalId", "value": "" },
+    { "key": "sbClientId", "value": "" },
+    { "key": "sbClientSecret", "value": "" },
+    { "key": "sbWebhookSecret", "value": "" },
+    { "key": "newAccountId", "value": "" },
+    { "key": "newBrandApiKey", "value": "" }
+  ]
+}

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cashier · PayRoute Client Portal</title>
+  <link rel="stylesheet" href="shared/ui.css">
+  <style>
+    .client-top { background: #0b3b37; color: #e6fffb; padding: 14px 28px; display: flex; align-items: center; gap: 16px; }
+    .client-top .logo { padding: 0; }
+    .client-top .logo span { color: #99f6e4; }
+    .client-top .grow { flex: 1; }
+    .client-top input { width: 170px; padding: 6px 8px; }
+    .client-top a, .client-top button.link { color: #99f6e4; background: none; border: 0; padding: 0; font-weight: 500; }
+    .client-main { max-width: 1240px; margin: 0 auto; padding: 24px 28px 60px; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 20px; }
+    @media (max-width: 960px) { .client-main { grid-template-columns: 1fr; } }
+    .amount-row { display: grid; grid-template-columns: 1fr 140px; gap: 12px; }
+    .result { min-height: 84px; }
+    .cb-item { border-bottom: 1px solid var(--line); padding: 8px 0; font-size: 12.5px; }
+    .cb-item:last-child { border-bottom: 0; }
+  </style>
+</head>
+<body data-portal="client">
+  <div id="root"></div>
+  <div id="toast"></div>
+  <script src="config.js"></script>
+  <script src="shared/ui.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PayRoute · Payment orchestration platform demo</title>
+  <meta name="description" content="A working payment orchestration platform (routing, failover, HMAC webhooks, approvals, refunds, reconciliation) with three portals and a 94-test automation suite.">
+  <style>
+    :root { --ink:#111827; --muted:#5b6475; --line:#e5e7eb; --bg:#f6f7fb; --c1:#4f46e5; --c2:#0f766e; --c3:#b45309; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+    a { color: var(--c1); }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+    header.hero { background: #0f172a; color: #e2e8f0; padding: 56px 0 48px; }
+    .hero h1 { font-size: 40px; line-height: 1.15; margin: 10px 0 12px; color: #fff; letter-spacing: -0.02em; }
+    .hero p.lead { font-size: 18px; color: #cbd5e1; max-width: 760px; margin: 0 0 22px; }
+    .eyebrow { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #93c5fd; font-weight: 700; }
+    .by { color: #94a3b8; font-size: 14px; margin-bottom: 22px; }
+    .by a { color: #c7d2fe; }
+    .btns { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn { display: inline-block; padding: 10px 18px; border-radius: 9px; font-weight: 600; text-decoration: none; border: 1px solid transparent; }
+    .btn.primary { background: #6366f1; color: #fff; }
+    .btn.ghost { border-color: #475569; color: #e2e8f0; }
+    .wake { margin-top: 18px; font-size: 13px; color: #94a3b8; }
+    .wake b { color: #fde68a; }
+    section { padding: 40px 0 8px; }
+    h2 { font-size: 24px; margin: 0 0 6px; letter-spacing: -0.01em; }
+    .sub { color: var(--muted); margin: 0 0 20px; }
+    .cards { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 16px; }
+    .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px; display: flex; flex-direction: column; }
+    .card .tag { display:inline-block; font-size: 12px; font-weight: 700; padding: 2px 10px; border-radius: 999px; color: #fff; margin-bottom: 10px; align-self: flex-start; }
+    .card h3 { margin: 0 0 6px; font-size: 18px; }
+    .card p { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+    .card ul { margin: 0 0 16px; padding-left: 18px; font-size: 14px; }
+    .card .open { margin-top: auto; text-align: center; color: #fff; }
+    .t1 { background: var(--c1); } .t2 { background: var(--c2); } .t3 { background: var(--c3); }
+    code { font-family: ui-monospace, Consolas, monospace; font-size: 13px; background: #eef2ff; padding: 1px 6px; border-radius: 5px; }
+    ol.tour { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px 20px 20px 44px; margin: 0; }
+    ol.tour li { margin: 0 0 10px; }
+    ol.tour li:last-child { margin: 0; }
+    .lab { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 24px; align-items: center; }
+    .lab .modes { display: flex; flex-wrap: wrap; gap: 8px; }
+    .lab button { font: inherit; font-weight: 600; font-size: 13px; padding: 7px 12px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; }
+    .lab button.on { background: #111827; color: #fff; border-color: #111827; }
+    .status { font-size: 14px; color: var(--muted); margin-top: 10px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .box { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+    .box h3 { margin: 0 0 8px; font-size: 16px; }
+    .box ul { margin: 0; padding-left: 18px; font-size: 14px; }
+    .box li { margin-bottom: 4px; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+    .stat { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+    .stat b { display: block; font-size: 26px; letter-spacing: -0.02em; }
+    .stat span { color: var(--muted); font-size: 13px; }
+    footer { color: var(--muted); font-size: 13px; padding: 36px 0 48px; }
+    @media (max-width: 860px) { .cards, .grid2, .lab, .stats { grid-template-columns: 1fr; } .hero h1 { font-size: 30px; } }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <div class="eyebrow">Live demo · payment orchestration</div>
+      <h1>PayRoute: a working payment orchestration platform, and the test automation that guards it</h1>
+      <p class="lead">One API in front of several payment providers. It routes each payment, fails over when a provider is down, verifies signed webhooks, holds withdrawals for approval, handles refunds and reconciles daily. You can use all three portals below.</p>
+      <div class="by" id="by"></div>
+      <div class="btns">
+        <a class="btn primary" href="#tour">Take the 2-minute tour</a>
+        <a class="btn ghost" href="./portal/">Open the Client Portal</a>
+        <a class="btn ghost hidden-if-empty" id="gh" target="_blank" rel="noopener">Source code &amp; tests</a>
+      </div>
+      <div class="wake"><b>Note:</b> this runs on a free server that sleeps when idle. The first load can take up to a minute, and demo data resets when it wakes.</div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section>
+      <h2>Three portals, one platform</h2>
+      <p class="sub">They are separate apps that talk to the same orchestrator API, like in a real payments company.</p>
+      <div class="cards">
+        <div class="card">
+          <span class="tag t1">Platform team</span>
+          <h3>Orchestration Console</h3>
+          <p>Configure the platform.</p>
+          <ul>
+            <li>Add a PSP account and generate sandbox credentials</li>
+            <li>Create a brand (client): allowed origins, callback URL, which PSPs it may use</li>
+            <li>API key shown once, can be rotated</li>
+          </ul>
+          <a class="btn open t1" href="./console/">Open Console</a>
+        </div>
+        <div class="card">
+          <span class="tag t2">Brand's customer</span>
+          <h3>Client Portal (cashier)</h3>
+          <p>Pay in or pay out as a customer of a brand.</p>
+          <ul>
+            <li>Only that brand's PSPs are offered</li>
+            <li>Pick a PSP, or <b>Auto</b> for smart routing with failover</li>
+            <li>Live status + the signed callbacks the brand receives</li>
+          </ul>
+          <a class="btn open t2" href="./portal/">Open Client Portal</a>
+        </div>
+        <div class="card">
+          <span class="tag t3">Payments operations</span>
+          <h3>Back Office</h3>
+          <p>Run the money side.</p>
+          <ul>
+            <li>Approve or reject withdrawals (with reason)</li>
+            <li>Refund a transaction, partially or fully</li>
+            <li>See routing attempts, history, webhooks; reconcile with PSPs</li>
+          </ul>
+          <a class="btn open t3" href="./backoffice/">Open Back Office</a>
+        </div>
+      </div>
+      <p class="sub" style="margin-top:14px">Console and Back Office sign-in: any name + admin token <code id="tok">demo-admin-token</code> (public demo value).</p>
+    </section>
+
+    <section id="tour">
+      <h2>2-minute guided tour</h2>
+      <p class="sub">Open each link in a new tab and follow along.</p>
+      <ol class="tour">
+        <li><a href="./portal/" target="_blank" rel="noopener">Client Portal</a> → <b>Use demo brand: Acme Trading</b> → keep 100 USD, pick <b>BetaPay</b> → <b>Deposit</b>. It goes PENDING, then SUCCESS once BetaPay's HMAC-signed webhook arrives. The brand's signed callbacks appear on the right.</li>
+        <li>Switch to <b>Withdraw</b> → request 40 USD. It shows <i>Awaiting approval</i>: nothing has gone to a PSP yet.</li>
+        <li><a href="./backoffice/" target="_blank" rel="noopener">Back Office</a> → sign in → <b>Approvals</b> → <b>Approve</b>. The withdrawal is routed and the customer sees SUCCESS.</li>
+        <li>Back Office → <b>Transactions</b> → open the deposit → <b>Refund 30</b>. Refunded amount and state history update.</li>
+        <li>Break AlphaPay below (<b>HTTP 500</b>), then deposit with <b>Auto</b>. In the Back Office the routing attempts show <code>alphapay HTTP_5XX → betapay ACCEPTED</code>.</li>
+        <li><a href="./console/" target="_blank" rel="noopener">Console</a> → <b>PSP accounts → Add</b> (Generate sandbox credentials) → <b>Brands → New brand</b> with it. Paste the new API key in the Client Portal ("Switch brand"): only that PSP is offered.</li>
+        <li>Back Office → <b>Reconciliation</b>: orchestrator vs PSP records, with any breaks listed.</li>
+      </ol>
+    </section>
+
+    <section>
+      <h2>Failure lab: break a PSP</h2>
+      <div class="lab">
+        <div>
+          <p style="margin:0 0 8px">The mock PSPs can misbehave on purpose. This is how the platform's resilience (and its tests) are exercised.</p>
+          <ul style="margin:0;padding-left:18px;font-size:14px;color:var(--muted)">
+            <li><b>HTTP 500 / Timeout</b>: Auto routing fails over; after 3 failures the circuit breaker skips AlphaPay for 30s</li>
+            <li><b>Decline</b>: a business decline is final and never retried elsewhere</li>
+            <li><b>Wrong signing key</b>: webhooks are rejected (401), and the payment stays PENDING until reconciliation flags it</li>
+          </ul>
+        </div>
+        <div>
+          <b>AlphaPay mode</b>
+          <div class="modes" id="modes" style="margin-top:8px"></div>
+          <div class="status" id="mode-status">Loading…</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>What's inside</h2>
+      <div class="stats">
+        <div class="stat"><b>94</b><span>automated test runs (TestNG)</span></div>
+        <div class="stat"><b>88</b><span>API tests · REST Assured</span></div>
+        <div class="stat"><b>6</b><span>UI journeys · Selenium POM</span></div>
+        <div class="stat"><b>27</b><span>Postman requests</span></div>
+      </div>
+      <div class="grid2">
+        <div class="box"><h3>Platform (TypeScript / Node / PostgreSQL)</h3><ul>
+          <li>Routing by brand, currency, amount limits and priority, with failover and a circuit breaker</li>
+          <li>Idempotency-Key on every money movement</li>
+          <li>OAuth 2.0 client credentials to PSPs; HMAC-SHA256 webhooks with replay protection</li>
+          <li>Withdrawal approvals, partial/full refunds, guarded state machine</li>
+          <li>Per-brand API keys (hashed), allowed origins, signed callbacks</li>
+          <li>Daily reconciliation; crypto PSP settling KRW in USD</li>
+        </ul></div>
+        <div class="box"><h3>Quality engineering (Java 17)</h3><ul>
+          <li>TestNG + REST Assured API suite: routing, failover, idempotency, HMAC, refunds, approvals, brand isolation</li>
+          <li>Selenium Page Object Model across all three portals</li>
+          <li>Extent Reports with every API call and failure screenshots</li>
+          <li>Postman collection with HMAC signing in pre-request scripts</li>
+          <li>GitHub Actions CI: Docker Compose stack + full suite on every push</li>
+        </ul></div>
+      </div>
+      <p class="sub" style="margin-top:16px">API for Postman / curl: <code id="api"></code> (merchant API key <code>pk_test_demo_acme_trading_0001</code>).</p>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    PayRoute is an original demo project. AlphaPay, BetaPay, CryptoPay, Acme Trading and Nova Games are fictional, and all keys and secrets are fake demo values.
+    It is not based on any employer's or vendor's product.
+  </footer>
+
+  <script src="site.js"></script>
+  <script>
+    (function () {
+      var S = window.PAYROUTE_SITE || {};
+      var esc = function (s) { return String(s || '').replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+      var by = 'Built by <b>' + esc(S.owner) + '</b>, Senior SDET (fintech payments)';
+      if (S.linkedin) by += ' · <a href="' + esc(S.linkedin) + '" target="_blank" rel="noopener">LinkedIn</a>';
+      document.getElementById('by').innerHTML = by;
+      var gh = document.getElementById('gh');
+      if (S.github) gh.href = S.github; else gh.style.display = 'none';
+      document.getElementById('tok').textContent = S.adminToken || 'demo-admin-token';
+      document.getElementById('api').textContent = location.origin + '/api';
+
+      var MODES = [['NORMAL', 'Normal'], ['HTTP_500', 'HTTP 500'], ['TIMEOUT', 'Timeout'], ['DECLINE', 'Decline'], ['WRONG_SIGNING_KEY', 'Wrong signing key']];
+      var box = document.getElementById('modes'), status = document.getElementById('mode-status');
+      function render(current) {
+        box.innerHTML = MODES.map(function (m) { return '<button data-mode="' + m[0] + '" class="' + (m[0] === current ? 'on' : '') + '">' + m[1] + '</button>'; }).join('');
+        status.innerHTML = current === 'NORMAL' ? 'AlphaPay is healthy.' : 'AlphaPay is now <b>' + esc(current) + '</b>. Make an <b>Auto</b> deposit in the <a href="./portal/" target="_blank" rel="noopener">Client Portal</a>, then check its routing attempts in the <a href="./backoffice/#/transactions" target="_blank" rel="noopener">Back Office</a>.';
+      }
+      fetch('psp/alphapay/_sim/mode').then(function (r) { return r.json(); }).then(function (d) { render(d.mode); }).catch(function () { status.textContent = 'Server is waking up… refresh in a moment.'; });
+      box.addEventListener('click', function (e) {
+        var m = e.target.getAttribute('data-mode');
+        if (!m) return;
+        var req = m === 'NORMAL'
+          ? Promise.all([fetch('psp/alphapay/_sim/reset', { method: 'POST' }), fetch('api/manage/psps/health/reset', { method: 'POST', headers: { 'X-Admin-Token': S.adminToken } })])
+          : fetch('psp/alphapay/_sim/mode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: m }) });
+        req.then(function () { render(m); });
+      });
+    })();
+  </script>
+</body>
+</html>

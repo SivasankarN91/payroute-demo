@@ -1,0 +1,26 @@
+{
+  "name": "payroute-services",
+  "version": "1.0.0",
+  "description": "PayRoute demo: payment orchestrator + mock PSP simulators",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start:orchestrator": "node dist/orchestrator/server.js",
+    "start:psp": "node dist/psp/server.js",
+    "start:local": "npm run build && node scripts/start-local.mjs",
+    "start:hosted": "node dist/hosted.js"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "typescript": "^5.7.2"
+  }
+}
