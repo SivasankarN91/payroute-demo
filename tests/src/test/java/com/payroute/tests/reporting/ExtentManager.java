@@ -2,7 +2,6 @@ package com.payroute.tests.reporting;
 
 import com.aventstack.extentreports.ExtentReports;
 import com.aventstack.extentreports.ExtentTest;
-import com.aventstack.extentreports.MediaEntityBuilder;
 import com.aventstack.extentreports.reporter.ExtentSparkReporter;
 import com.aventstack.extentreports.reporter.configuration.Theme;
 import com.payroute.tests.config.TestConfig;
@@ -77,11 +76,23 @@ public final class ExtentManager {
         }
     }
 
+    /**
+     * Inline screenshot markup: Extent's own media entities show base64 images as a small
+     * "base64 img" link, so the picture is embedded directly to make each UI journey read
+     * top-to-bottom like a storyboard.
+     */
+    public static String inlineImage(String caption, String base64Png) {
+        String safe = caption.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        return "<div style='font-weight:600;margin:2px 0 6px'>" + safe + "</div>"
+                + "<img alt='" + safe.replace("'", "&#39;") + "' src='data:image/png;base64," + base64Png
+                + "' style='max-width:100%;width:760px;border:1px solid #d9dee7;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.08)'>";
+    }
+
     /** Adds a captioned screenshot of the current browser page to the running test. */
     public static void screenshot(String caption) {
         ExtentTest test = current();
         String shot = screenshotBase64();
         if (test == null || shot == null) return;
-        test.info(caption, MediaEntityBuilder.createScreenCaptureFromBase64String(shot, caption).build());
+        test.info(inlineImage(caption, shot));
     }
 }

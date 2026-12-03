@@ -1,7 +1,6 @@
 package com.payroute.tests.reporting;
 
 import com.aventstack.extentreports.ExtentTest;
-import com.aventstack.extentreports.MediaEntityBuilder;
 import java.util.Arrays;
 import java.util.stream.Collectors;
 import org.testng.ISuite;
@@ -36,9 +35,7 @@ public class ExtentTestListener implements ITestListener, ISuiteListener {
         ExtentTest test = ExtentManager.current();
         test.fail(result.getThrowable());
         String screenshot = ExtentManager.screenshotBase64(); // null for API tests (no browser)
-        if (screenshot != null) {
-            test.fail("Screenshot at failure", MediaEntityBuilder.createScreenCaptureFromBase64String(screenshot).build());
-        }
+        if (screenshot != null) test.fail(ExtentManager.inlineImage("Screen at the moment of failure", screenshot));
         ExtentManager.clear();
     }
 
