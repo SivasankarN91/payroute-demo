@@ -4,6 +4,8 @@
 
 **▶ Live demo: https://payroute-demo.onrender.com** · guided tour on the landing page · free tier, so the first load may take up to a minute ([how it's hosted](DEPLOY.md))
 
+**🧪 Latest test report: https://sivasankarn91.github.io/payroute-demo/** · published by CI on every push to `main`: all tests with their API calls, and step-by-step screenshots of the Selenium journeys
+
 PayRoute is a small but realistic **payment orchestration platform**, run the way payment companies run
 them: a **platform team** onboards **brands** (client companies), and every brand gets **its own CRM**
 (back office) for its staff and **its own client portal** where its customers deposit and withdraw. One
@@ -197,7 +199,7 @@ mvn test -Dsuite=testng-api.xml       # API only, no browser needed
 mvn test -Dheadless=false             # watch the browser
 ```
 
-The Extent report is written to `tests/target/extent-report/index.html`.
+The Extent report is written to `tests/target/extent-report/index.html` (one self-contained file). UI journeys add a captioned screenshot at each key step (`step("...")` in `BaseUiTest`); failures get one automatically. CI publishes the report of every push to `main` at https://sivasankarn91.github.io/payroute-demo/ (job `publish-test-report`).
 
 ### Postman
 

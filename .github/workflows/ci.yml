@@ -6,10 +6,15 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Only the latest run on main publishes the public test report.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -19,7 +24,7 @@ jobs:
           npm ci
           npm run typecheck
 
-      - name: Start stack (Postgres + orchestrator + 3 mock PSPs)
+      - name: Start stack (Postgres + orchestrator + 3 mock PSPs + portals)
         run: docker compose up -d --build --wait --wait-timeout 180
 
       - name: Smoke check
@@ -35,7 +40,7 @@ jobs:
         working-directory: tests
         run: mvn -B test
 
-      - name: Upload Extent report
+      - name: Upload Extent report (artifact)
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -44,6 +49,19 @@ jobs:
             tests/target/extent-report
             tests/target/surefire-reports
 
+      - name: Prepare public test report
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p public-report
+          cp tests/target/extent-report/index.html public-report/index.html || echo "<h1>No report: the test step did not produce one</h1>" > public-report/index.html
+          touch public-report/.nojekyll
+
+      - name: Upload test report for GitHub Pages
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public-report
+
       - name: Service logs on failure
         if: failure()
         run: docker compose logs --no-color --tail 300
@@ -51,3 +69,19 @@ jobs:
       - name: Stop stack
         if: always()
         run: docker compose down -v
+
+  # Publishes the latest Extent report (pass or fail) at https://<owner>.github.io/payroute-demo/
+  publish-test-report:
+    needs: build-and-test
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4

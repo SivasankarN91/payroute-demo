@@ -67,6 +67,7 @@
       <div class="btns">
         <a class="btn primary" href="#tour">Take the 2-minute tour</a>
         <a class="btn ghost" href="./portal/acme-trading/">Open a brand's cashier</a>
+        <a class="btn ghost" id="report" target="_blank" rel="noopener">Latest test report</a>
         <a class="btn ghost hidden-if-empty" id="gh" target="_blank" rel="noopener">Source code &amp; tests</a>
       </div>
       <div class="wake"><b>Note:</b> this runs on a free server that sleeps when idle. The first load can take up to a minute, and demo data resets when it wakes.</div>
@@ -152,6 +153,7 @@
 
     <section>
       <h2>What's inside</h2>
+      <p class="sub" id="report-line">Every push runs the full suite in GitHub Actions against the real stack (Docker Compose) and publishes the <a id="report-link" target="_blank" rel="noopener">test report</a>: every test with its API requests and responses, plus step-by-step screenshots of the Selenium journeys.</p>
       <div class="stats">
         <div class="stat"><b>116</b><span>automated test runs (TestNG)</span></div>
         <div class="stat"><b>110</b><span>API tests · REST Assured</span></div>
@@ -194,6 +196,13 @@
       document.getElementById('by').innerHTML = by;
       var gh = document.getElementById('gh');
       if (S.github) gh.href = S.github; else gh.style.display = 'none';
+      if (S.testReport) {
+        document.getElementById('report').href = S.testReport;
+        document.getElementById('report-link').href = S.testReport;
+      } else {
+        document.getElementById('report').style.display = 'none';
+        document.getElementById('report-line').style.display = 'none';
+      }
       document.querySelectorAll('.tok').forEach(function (el) { el.textContent = S.adminToken || 'demo-admin-token'; });
       document.getElementById('api').textContent = location.origin + '/api';
 

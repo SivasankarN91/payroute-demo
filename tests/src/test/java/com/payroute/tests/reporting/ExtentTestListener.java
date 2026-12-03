@@ -19,7 +19,8 @@ public class ExtentTestListener implements ITestListener, ISuiteListener {
             name += " " + Arrays.stream(result.getParameters()).map(String::valueOf).collect(Collectors.joining(", ", "[", "]"));
         }
         ExtentTest test = ExtentManager.reports().createTest(name, result.getMethod().getDescription());
-        test.assignCategory(result.getTestContext().getName());
+        test.assignCategory(result.getTestContext().getName()); // "API" or "UI"
+        test.assignCategory(result.getTestClass().getRealClass().getSimpleName().replace("Test", "")); // feature area
         for (String g : result.getMethod().getGroups()) test.assignCategory(g);
         ExtentManager.set(test);
     }
@@ -34,10 +35,9 @@ public class ExtentTestListener implements ITestListener, ISuiteListener {
     public void onTestFailure(ITestResult result) {
         ExtentTest test = ExtentManager.current();
         test.fail(result.getThrowable());
-        Object screenshot = result.getAttribute("screenshotBase64");
+        String screenshot = ExtentManager.screenshotBase64(); // null for API tests (no browser)
         if (screenshot != null) {
-            test.fail("Screenshot at failure",
-                    MediaEntityBuilder.createScreenCaptureFromBase64String(screenshot.toString()).build());
+            test.fail("Screenshot at failure", MediaEntityBuilder.createScreenCaptureFromBase64String(screenshot).build());
         }
         ExtentManager.clear();
     }

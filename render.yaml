@@ -19,3 +19,5 @@ services:
         value: https://www.linkedin.com/in/sivasankar-n
       - key: GITHUB_REPO_URL # e.g. https://github.com/<you>/payroute-demo (asked for in the Render dashboard)
         sync: false
+      - key: TEST_REPORT_URL # latest Extent report, published by CI to GitHub Pages
+        value: https://sivasankarn91.github.io/payroute-demo/

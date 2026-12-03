@@ -78,6 +78,7 @@ async function main() {
         owner: process.env.OWNER_NAME ?? 'Sivasankar N',
         linkedin: process.env.OWNER_LINKEDIN_URL ?? '',
         github: process.env.GITHUB_REPO_URL ?? '',
+        testReport: process.env.TEST_REPORT_URL ?? '',
         adminToken,
       })};`,
     );
