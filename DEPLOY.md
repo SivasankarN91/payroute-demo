@@ -20,7 +20,7 @@ git init
 git add .
 git commit -m "PayRoute: payment orchestration platform with console, client portal, back office and test suite"
 git branch -M main
-git remote add origin https://github.com/<your-github-username>/payroute-demo.git
+git remote add origin https://github.com/SivasankarN91/payroute-demo.git
 git push -u origin main
 ```
 
@@ -28,7 +28,7 @@ git push -u origin main
 
 1. Sign up at https://render.com with **"Sign in with GitHub"**. The free tier needs no credit card.
 2. **New + → Blueprint** → pick the `payroute-demo` repository. Render reads `render.yaml`.
-3. When it asks for `GITHUB_REPO_URL`, paste `https://github.com/<your-github-username>/payroute-demo`. It is shown on the landing page.
+3. When it asks for `GITHUB_REPO_URL`, paste `https://github.com/SivasankarN91/payroute-demo`. It is shown on the landing page.
 4. Click **Apply**. The first build takes about 3 to 5 minutes.
 5. Open `https://payroute-demo.onrender.com` (Render adds a suffix if the name is taken; the URL is on the service page).
    `/health` should answer `{"status":"UP"}`.

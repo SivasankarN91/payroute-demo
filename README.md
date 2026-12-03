@@ -1,6 +1,6 @@
 # PayRoute: a payment orchestration platform + its test automation
 
-[![CI](https://github.com/<your-github-username>/payroute-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/<your-github-username>/payroute-demo/actions/workflows/ci.yml)
+[![CI](https://github.com/SivasankarN91/payroute-demo/actions/workflows/ci.yml/badge.svg)](https://github.com/SivasankarN91/payroute-demo/actions/workflows/ci.yml)
 
 **▶ Live demo: https://payroute-demo.onrender.com** · guided tour on the landing page · free tier, so the first load may take up to a minute ([how it's hosted](DEPLOY.md))
 
