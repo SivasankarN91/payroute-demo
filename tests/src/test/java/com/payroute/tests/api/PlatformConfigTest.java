@@ -61,7 +61,9 @@ public class PlatformConfigTest extends BaseApiTest {
         String accountId = account.getString("id");
         Assert.assertTrue(account.getString("clientSecret").startsWith("••••"), "secrets are masked after save");
         Assert.assertTrue(account.getString("webhookSecret").startsWith("••••"));
-        Assert.assertEquals(account.getString("webhookUrl"), TestConfig.ORCHESTRATOR_URL + "/webhooks/" + accountId);
+        // The host is whatever the PSPs use to reach us (localhost locally, the service name under Docker).
+        Assert.assertTrue(account.getString("webhookUrl").endsWith("/webhooks/" + accountId),
+                "each PSP account gets its own webhook URL: " + account.getString("webhookUrl"));
 
         JsonPath brand = createBrand(unique("QA Brand"), List.of(accountId));
         String apiKey = brand.getString("apiKey");
