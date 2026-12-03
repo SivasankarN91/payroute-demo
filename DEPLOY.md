@@ -1,12 +1,13 @@
 # Deploy the live demo for free (Render)
 
-The whole platform (landing page, three portals, orchestrator API, three mock PSPs) runs as **one free web
+The whole platform (landing page, console, every brand's CRM and client portal, orchestrator API, three mock PSPs) runs as **one free web
 service** using `services/src/hosted.ts`. Everything is at one URL:
 
 | Path | What |
 |---|---|
 | `/` | Landing page with a guided tour and a "break a PSP" failure lab |
-| `/console/` · `/portal/` · `/backoffice/` | The three portals |
+| `/console/` | Orchestration Console (platform team) |
+| `/crm/<brand>/` · `/portal/<brand>/` | A brand's CRM and its customers' cashier, e.g. `/crm/acme-trading/` |
 | `/api/...` | Orchestrator API (use it from Postman: set `baseUrl` to `https://<your-app>.onrender.com/api`) |
 | `/psp/alphapay/...` etc. | The mock PSPs (including `/_sim/mode`) |
 

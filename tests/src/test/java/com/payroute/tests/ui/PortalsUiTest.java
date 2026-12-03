@@ -7,16 +7,17 @@ import static com.payroute.tests.support.PayRouteApi.createWithdrawal;
 
 import com.payroute.tests.config.TestConfig;
 import com.payroute.tests.ui.pages.AdminLoginPage;
-import com.payroute.tests.ui.pages.BackOfficePage;
 import com.payroute.tests.ui.pages.ClientPortalPage;
 import com.payroute.tests.ui.pages.ConsoleBrandPage;
+import com.payroute.tests.ui.pages.CrmPage;
 import java.util.List;
 import java.util.UUID;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
 /**
- * End-to-end UI checks across the three portals (Page Object Model).
+ * End-to-end UI journeys across the platform (Page Object Model):
+ * Console (platform) -> brand CRM (brand staff) -> client portal (brand customers).
  * Data that is only a precondition is created through the API; the browser does what a user would.
  */
 public class PortalsUiTest extends BaseUiTest {
@@ -25,80 +26,95 @@ public class PortalsUiTest extends BaseUiTest {
         return UUID.randomUUID().toString().substring(0, 6);
     }
 
-    @Test(description = "Console: create a brand with an allowed origin and a PSP; the API key is shown once and works")
-    public void consoleCreatesBrandAndShowsKeyOnce() {
+    @Test(description = "Console onboards a brand: one-time CRM admin login + API key; the new CRM signs in and starts empty")
+    public void onboardBrandAndSignInToItsCrm() {
         new AdminLoginPage(driver).signIn(TestConfig.CONSOLE_URL, "ui.tester");
-        ConsoleBrandPage page = new ConsoleBrandPage(driver).openNew()
-                .name("UI Brand " + uniq())
-                .allowedOrigins("https://www.ui-brand.example")
-                .callbackUrl("https://api.ui-brand.example/callbacks")
+        String name = "UI Brand " + uniq();
+        ConsoleBrandPage console = new ConsoleBrandPage(driver).openNew()
+                .name(name)
+                .crmAdmin("Uma Admin", "uma." + uniq() + "@ui-brand.test")
                 .assignPspAccount(TestConfig.ALPHAPAY_ACCOUNT);
-        String apiKey = page.createAndReadApiKey();
-        Assert.assertTrue(apiKey.startsWith("pk_test_"), "API key shown after creation");
-        String brandId = page.currentBrandId();
+        ConsoleBrandPage.Onboarded out = console.onboard();
+        Assert.assertTrue(out.apiKey().startsWith("pk_test_"), "API key shown once");
 
         driver.navigate().refresh();
-        Assert.assertFalse(page.isApiKeyPanelShown(), "the full key is never shown again");
-        Assert.assertEquals(page.keyPrefix(), apiKey.substring(0, 12));
+        Assert.assertFalse(console.isOnboardingPanelShown(), "one-time secrets are never shown again");
+        Assert.assertEquals(console.keyPrefix(), out.apiKey().substring(0, 12));
+        Assert.assertEquals(asBrand(out.apiKey()).get("/brand").then().statusCode(200).extract().<String>path("id"), out.brandId());
 
-        // The key the UI showed is a working credential for that brand.
-        Assert.assertEquals(asBrand(apiKey).get("/brand").then().statusCode(200).extract().<String>path("id"), brandId);
+        CrmPage crm = new CrmPage(driver).signIn(out.crmUrl(), out.crmAdminEmail(), out.crmAdminPassword());
+        Assert.assertEquals(crm.brandName(), name);
+        Assert.assertTrue(crm.signedInAs().contains("ADMIN"));
     }
 
-    @Test(description = "Client portal: customer picks BetaPay explicitly, deposits, sees SUCCESS and the transaction in history")
-    public void clientPortalDepositWithChosenPsp() {
-        String customer = "ui-cust-" + uniq();
-        ClientPortalPage cashier = new ClientPortalPage(driver).openAsAcme().customer(customer)
-                .deposit().currency("USD").amount("25").paymentMethod(TestConfig.BETAPAY_ACCOUNT).submit();
+    @Test(description = "Customer signs up on Acme's cashier, deposits with a chosen PSP; withdrawals stay locked until KYC")
+    public void signupDepositAndKycLock() {
+        ClientPortalPage cashier = new ClientPortalPage(driver).open(TestConfig.ACME_SLUG)
+                .signUp("UI Customer", "ui." + uniq() + "@example.test", "Secret-123");
+        Assert.assertEquals(cashier.brandName(), "Acme Trading");
+        Assert.assertEquals(cashier.kycStatus(), "PENDING");
+        for (String acc : List.of(TestConfig.ALPHAPAY_ACCOUNT, TestConfig.BETAPAY_ACCOUNT, TestConfig.CRYPTOPAY_ACCOUNT)) {
+            Assert.assertTrue(cashier.isMethodListed(acc), acc + " should be offered by Acme");
+        }
+
+        cashier.deposit().currency("USD").amount("25").paymentMethod(TestConfig.BETAPAY_ACCOUNT).submit();
         String id = cashier.resultPaymentId();
         cashier.waitForResultStatus("SUCCESS").waitForHistoryStatus(id, "SUCCESS");
-
         Assert.assertEquals(awaitStatus(id, "SUCCESS").getString("pspAccountId"), TestConfig.BETAPAY_ACCOUNT);
-        Assert.assertEquals(awaitStatus(id, "SUCCESS").getString("routingMode"), "SELECTED");
+
+        cashier.withdraw();
+        Assert.assertTrue(cashier.isWithdrawLockedByKyc(), "withdrawal must be locked while KYC is PENDING");
     }
 
-    @Test(description = "Client portal only offers the brand's PSPs (Acme has all three)")
-    public void clientPortalListsBrandPsps() {
-        ClientPortalPage cashier = new ClientPortalPage(driver).openAsAcme().deposit().currency("USD");
-        Assert.assertEquals(cashier.brandName(), "Acme Trading");
-        for (String acc : List.of(TestConfig.ALPHAPAY_ACCOUNT, TestConfig.BETAPAY_ACCOUNT, TestConfig.CRYPTOPAY_ACCOUNT)) {
-            Assert.assertTrue(cashier.isMethodListed(acc), acc + " should be offered");
-        }
-    }
+    @Test(description = "Full journey: CRM verifies KYC -> customer withdraws -> CRM approves -> customer sees SUCCESS")
+    public void kycApprovalJourney() {
+        String email = "journey." + uniq() + "@example.test";
+        ClientPortalPage cashier = new ClientPortalPage(driver).open(TestConfig.ACME_SLUG).signUp("Journey Person", email, "Secret-123");
+        String customerId = com.payroute.tests.support.PayRouteApi.crm().queryParam("q", email).get("/crm/customers")
+                .then().extract().path("data[0].id");
 
-    @Test(description = "Withdrawal journey: requested in the client portal, approved in the back office, then SUCCESS for the customer")
-    public void withdrawalApprovedInBackOffice() {
-        String customer = "ui-cust-" + uniq();
-        ClientPortalPage cashier = new ClientPortalPage(driver).openAsAcme().customer(customer)
-                .withdraw().currency("USD").amount("30").paymentMethod("auto").submit();
+        // Brand staff verify the customer in Acme's CRM (a separate browser session would be another user;
+        // here the same browser switches apps, which is enough to exercise both UIs).
+        CrmPage crm = new CrmPage(driver).signIn(TestConfig.ACME_SLUG, TestConfig.ACME_CRM_AGENT).openCustomer(customerId).setKyc("VERIFIED");
+        Assert.assertEquals(crm.customerKyc(), "VERIFIED");
+
+        cashier = new ClientPortalPage(driver).open(TestConfig.ACME_SLUG).signIn(email, "Secret-123");
+        cashier.withdraw().waitForWithdrawUnlocked().currency("USD").amount("30").paymentMethod("auto").submit();
         String id = cashier.resultPaymentId();
         Assert.assertEquals(cashier.resultStatus(), "AWAITING_APPROVAL");
 
-        new AdminLoginPage(driver).signIn(TestConfig.BACKOFFICE_URL, "ui.approver");
-        new BackOfficePage(driver).openApprovals().approveFromQueue(id);
-        BackOfficePage.TransactionDetail detail = new BackOfficePage(driver).openTransaction(id).waitForStatus("SUCCESS");
-        Assert.assertTrue(detail.approval().startsWith("ui.approver"), "approver recorded: " + detail.approval());
-        Assert.assertEquals(detail.stateHistory(), List.of("AWAITING_APPROVAL", "APPROVED", "PENDING", "SUCCESS"));
+        crm = new CrmPage(driver).signIn(TestConfig.ACME_SLUG, TestConfig.ACME_CRM_AGENT).openApprovals().approveFromQueue(id);
+        crm.openTransaction(id).waitForTransactionStatus("SUCCESS");
+        Assert.assertTrue(crm.approval().startsWith(TestConfig.ACME_CRM_AGENT), "approver recorded: " + crm.approval());
+        Assert.assertEquals(crm.stateHistory(), List.of("AWAITING_APPROVAL", "APPROVED", "PENDING", "SUCCESS"));
 
-        new ClientPortalPage(driver).openAsAcme().customer(customer).waitForHistoryStatus(id, "SUCCESS");
+        new ClientPortalPage(driver).open(TestConfig.ACME_SLUG).signIn(email, "Secret-123").waitForHistoryStatus(id, "SUCCESS");
     }
 
-    @Test(description = "Back office rejects a withdrawal with a reason")
-    public void backOfficeRejectsWithdrawal() {
+    @Test(description = "CRM rejects a withdrawal with a reason")
+    public void crmRejectsWithdrawal() {
         String id = createWithdrawal(55, "USD");
-        new AdminLoginPage(driver).signIn(TestConfig.BACKOFFICE_URL, "ui.approver");
-        BackOfficePage.TransactionDetail detail = new BackOfficePage(driver).openTransaction(id).reject("Customer failed KYC");
-        Assert.assertEquals(detail.status(), "REJECTED");
-        Assert.assertTrue(detail.approval().contains("Customer failed KYC"));
+        CrmPage crm = new CrmPage(driver).signIn(TestConfig.ACME_SLUG, TestConfig.ACME_CRM_ADMIN).openTransaction(id).reject("Source of funds not confirmed");
+        Assert.assertEquals(crm.transactionStatus(), "REJECTED");
+        Assert.assertTrue(crm.approval().contains("Source of funds not confirmed"));
     }
 
-    @Test(description = "Back office partial refund: refunded amount updates and the history shows PARTIALLY_REFUNDED")
-    public void backOfficePartialRefund() {
+    @Test(description = "CRM partial refund: refunded amount updates and the history shows PARTIALLY_REFUNDED")
+    public void crmPartialRefund() {
         String id = createSuccessfulDeposit(80, "USD").getString("id");
-        new AdminLoginPage(driver).signIn(TestConfig.BACKOFFICE_URL, "ui.refunds");
-        BackOfficePage.TransactionDetail detail = new BackOfficePage(driver).openTransaction(id).refund("30").waitForRefunded("30.00 USD");
-        Assert.assertEquals(detail.status(), "SUCCESS");
-        List<String> history = detail.stateHistory();
+        CrmPage crm = new CrmPage(driver).signIn(TestConfig.ACME_SLUG, TestConfig.ACME_CRM_ADMIN).openTransaction(id).refund("30").waitForRefunded("30.00 USD");
+        Assert.assertEquals(crm.transactionStatus(), "SUCCESS");
+        List<String> history = crm.stateHistory();
         Assert.assertEquals(history.get(history.size() - 1), "PARTIALLY_REFUNDED");
+    }
+
+    @Test(description = "A brand's CRM only shows its own brand: Nova's CRM can't open an Acme transaction")
+    public void crmIsBrandScoped() {
+        String acmePayment = createWithdrawal(21, "USD");
+        CrmPage nova = new CrmPage(driver).signIn(TestConfig.NOVA_SLUG, TestConfig.NOVA_CRM_ADMIN);
+        Assert.assertEquals(nova.brandName(), "Nova Games");
+        driver.get(driver.getCurrentUrl().replaceAll("#.*$", "") + "#/transactions/" + acmePayment);
+        Assert.assertTrue(new org.openqa.selenium.support.ui.WebDriverWait(driver, java.time.Duration.ofSeconds(10))
+                .until(d -> d.findElement(org.openqa.selenium.By.cssSelector("[data-testid='error']")).getText().contains("PAYMENT_NOT_FOUND")));
     }
 }

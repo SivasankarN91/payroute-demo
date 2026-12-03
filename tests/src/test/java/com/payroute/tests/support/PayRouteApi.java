@@ -112,20 +112,75 @@ public final class PayRouteApi {
         return withdrawal(paymentBody(amount, currency)).then().statusCode(201).extract().path("id");
     }
 
-    /* ------------------------------------------------------------ back office */
+    /* ------------------------------------------------------------ brand CRM (back office) */
+
+    private static final Map<String, String> CRM_TOKENS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Signs a CRM user in to their brand's CRM and returns the bearer token. */
+    public static String crmLogin(String brandSlug, String email, String password) {
+        return unauthenticated()
+                .body(Map.of("brand", brandSlug, "email", email, "password", password))
+                .post("/crm/login")
+                .then().statusCode(200)
+                .extract().path("token");
+    }
+
+    /** CRM API as a seeded user (token cached per user; re-login if it was revoked). */
+    public static RequestSpecification crmAs(String brandSlug, String email) {
+        String token = CRM_TOKENS.computeIfAbsent(brandSlug + "|" + email, k -> crmLogin(brandSlug, email, TestConfig.DEMO_PASSWORD));
+        if (given().baseUri(TestConfig.ORCHESTRATOR_URL).auth().oauth2(token).get("/crm/me").statusCode() == 401) {
+            token = crmLogin(brandSlug, email, TestConfig.DEMO_PASSWORD);
+            CRM_TOKENS.put(brandSlug + "|" + email, token);
+        }
+        return unauthenticated().auth().oauth2(token);
+    }
+
+    /** Acme Trading's CRM, signed in as its seeded admin. */
+    public static RequestSpecification crm() {
+        return crmAs(TestConfig.ACME_SLUG, TestConfig.ACME_CRM_ADMIN);
+    }
 
     public static Response approve(String paymentId) {
-        return manage().post("/manage/payments/{id}/approve", paymentId);
+        return crm().post("/crm/payments/{id}/approve", paymentId);
     }
 
     public static Response reject(String paymentId, String reason) {
-        return manage().body(Map.of("reason", reason)).post("/manage/payments/{id}/reject", paymentId);
+        return crm().body(Map.of("reason", reason)).post("/crm/payments/{id}/reject", paymentId);
     }
 
-    public static Response backOfficeRefund(String paymentId, Number amount, String idempotencyKey) {
+    public static Response crmRefund(String paymentId, Number amount, String idempotencyKey) {
         Map<String, Object> body = new LinkedHashMap<>();
         if (amount != null) body.put("amount", amount);
-        return manage().header("Idempotency-Key", idempotencyKey).body(body).post("/manage/payments/{id}/refund", paymentId);
+        return crm().header("Idempotency-Key", idempotencyKey).body(body).post("/crm/payments/{id}/refund", paymentId);
+    }
+
+    /* ------------------------------------------------------------ customers (client portal API) */
+
+    /** Signs a brand's customer up; returns the session token. */
+    public static String customerSignup(String brandSlug, String email, String password, String name) {
+        return unauthenticated()
+                .body(Map.of("brand", brandSlug, "email", email, "password", password, "name", name, "country", "IN"))
+                .post("/customer/signup")
+                .then().statusCode(201)
+                .extract().path("token");
+    }
+
+    public static Response customerLogin(String brandSlug, String email, String password) {
+        return unauthenticated().body(Map.of("brand", brandSlug, "email", email, "password", password)).post("/customer/login");
+    }
+
+    public static RequestSpecification asCustomer(String token) {
+        return unauthenticated().auth().oauth2(token);
+    }
+
+    public static Response customerPay(String token, String kind, Number amount, String currency) {
+        return asCustomer(token).header("Idempotency-Key", newKey())
+                .body(Map.of("amount", amount, "currency", currency))
+                .post("/customer/" + kind);
+    }
+
+    public static String uniqueEmail(String prefix) {
+        return prefix + "." + UUID.randomUUID().toString().substring(0, 8) + "@example.test";
     }
 
     /* ------------------------------------------------------------ waiting */

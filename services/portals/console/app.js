@@ -1,7 +1,12 @@
-/* Orchestration Console: configure PSP accounts and brands (clients) of the platform. */
+/*
+ * Orchestration Console (platform team): onboard brands (each gets its own CRM + client portal),
+ * manage PSP accounts, and monitor all brands' transactions and reconciliation (read-only:
+ * approvals and refunds belong to each brand's own CRM).
+ */
 (function () {
-  const { CFG, esc, $, $$, adminApi, errorHtml, toast, badge, money, time, modal, session, renderLogin } = window.UI;
+  const { CFG, esc, $, $$, adminApi, errorHtml, toast, badge, money, time, modal, session, renderLogin, brandUrl } = window.UI;
   const view = () => $('#view');
+  let pageTimer = null;
 
   if (!session.get()) {
     renderLogin('PayRoute', 'Orchestration Console', () => location.reload());
@@ -9,7 +14,10 @@
   }
   $('#who').textContent = `Signed in as ${session.get().operator}`;
   $('#link-client').href = CFG.links.client;
-  $('#link-backoffice').href = CFG.links.backoffice;
+  $('#link-crm').href = CFG.links.crm;
+  /** Origin of the client portal pages (pre-filled as a new brand's allowed origin). */
+  const clientOrigin = new URL(CFG.links.client, location.href).origin;
+  const STATUSES = ['AWAITING_APPROVAL', 'CREATED', 'PENDING', 'SUCCESS', 'FAILED', 'REJECTED', 'REFUNDED'];
   $('#logout').addEventListener('click', (e) => {
     e.preventDefault();
     session.clear();
@@ -28,11 +36,15 @@
     [/^#\/psp-accounts$/, accountsList],
     [/^#\/psp-accounts\/new$/, () => accountForm(null)],
     [/^#\/psp-accounts\/([\w-]+)$/, (m) => accountForm(m[1])],
+    [/^#\/transactions(\?.*)?$/, transactions],
+    [/^#\/transactions\/([\w-]+)$/, (m) => txDetail(m[1])],
+    [/^#\/reconciliation$/, reconciliation],
     [/^#\/settings$/, settings],
   ];
   async function render() {
+    clearInterval(pageTimer);
     const hash = location.hash || '#/overview';
-    const section = hash.split('/')[1];
+    const section = hash.split(/[/?]/)[1];
     $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === section));
     for (const [re, fn] of routes) {
       const m = hash.match(re);
@@ -82,11 +94,11 @@
           ${o.settledVolume.map((v) => `<tr><td>${esc(v.type)}</td><td>${esc(v.currency)}</td><td class="num">${v.count}</td><td class="num">${money(v.total, v.currency)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">No settled payments yet. Make one in the Client Portal.</td></tr>'}
           </tbody></table></div>
       </div>
-      <div class="card"><h2>How the three portals fit together</h2>
+      <div class="card"><h2>How the portals fit together</h2>
         <ol class="small" style="margin:0;padding-left:18px">
-          <li><b>Console (here)</b>: add PSP accounts, create brands, give each brand its PSPs, allowed origins and callback URL.</li>
-          <li><b><a href="${esc(CFG.links.client)}" target="_blank" rel="noopener">Client Portal</a></b>: the brand's cashier. A customer picks a PSP (or Auto) and deposits or withdraws.</li>
-          <li><b><a href="${esc(CFG.links.backoffice)}" target="_blank" rel="noopener">Back Office</a></b>: operators approve or reject withdrawals, refund deposits and reconcile with PSPs.</li>
+          <li><b>Console (here, platform team)</b>: add PSP accounts and onboard brands. Each brand gets its own CRM, client portal and API key.</li>
+          <li><b>Brand CRM</b> (one per brand, e.g. <a href="${esc(brandUrl('crm', 'acme-trading'))}" target="_blank" rel="noopener">Acme Trading</a>): the brand's staff manage customers and KYC, approve withdrawals and refund.</li>
+          <li><b>Client portal</b> (one per brand, e.g. <a href="${esc(brandUrl('client', 'acme-trading'))}" target="_blank" rel="noopener">Acme Trading</a>): the brand's customers sign up, then deposit or withdraw.</li>
         </ol></div>`;
   }
 
@@ -95,40 +107,50 @@
     const [brands, accounts] = await Promise.all([adminApi('/manage/brands'), adminApi('/manage/psp-accounts')]);
     const accName = Object.fromEntries(accounts.map((a) => [a.id, a.name]));
     view().innerHTML = `
-      <div class="topbar"><div><h1>Brands</h1><p class="lead">Clients using the platform: API keys, allowed origins, callback URLs and the PSP accounts each one may use.</p></div>
-        <div class="actions"><a class="btn" href="#/brands/new" data-testid="new-brand">+ New brand</a></div></div>
-      <div class="card flush"><table data-testid="brands-table"><thead><tr><th>Brand</th><th>Status</th><th>API key</th><th>Allowed origins</th><th>Callback URL</th><th>PSP accounts</th></tr></thead><tbody>
+      <div class="topbar"><div><h1>Brands</h1><p class="lead">Clients on the platform. Each brand has its own CRM (back office), its own client portal for its customers, an API key and its PSP accounts.</p></div>
+        <div class="actions"><a class="btn" href="#/brands/new" data-testid="new-brand">+ Onboard brand</a></div></div>
+      <div class="card flush"><table data-testid="brands-table"><thead><tr><th>Brand</th><th>Status</th><th>CRM &amp; portal</th><th>API key</th><th>Allowed origins</th><th>PSP accounts</th></tr></thead><tbody>
       ${brands.map((b) => `<tr class="clickable" data-href="#/brands/${esc(b.id)}" data-testid="brand-row" data-brand-id="${esc(b.id)}">
-          <td><b data-testid="brand-name">${esc(b.name)}</b><div class="muted small mono">${esc(b.id)}</div></td>
+          <td><b data-testid="brand-name">${esc(b.name)}</b><div class="muted small mono">${esc(b.slug)}</div></td>
           <td>${badge(b.status)}</td>
+          <td class="small nowrap"><a href="${esc(brandUrl('crm', b.slug))}" target="_blank" rel="noopener">CRM ↗</a> · <a href="${esc(brandUrl('client', b.slug))}" target="_blank" rel="noopener">Portal ↗</a></td>
           <td><code>${esc(b.apiKeyPrefix)}…</code></td>
           <td>${b.allowedOrigins.map((o) => `<div class="mono small">${esc(o)}</div>`).join('') || '<span class="muted">none (server-to-server only)</span>'}</td>
-          <td class="mono small">${esc(b.callbackUrl || '-')}</td>
           <td>${b.pspAccountIds.map((id) => `<span class="chip">${esc(accName[id] || id)}</span>`).join('') || '<span class="muted">none</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No brands yet</td></tr>'}
       </tbody></table></div>`;
-    $$('tr[data-href]').forEach((tr) => tr.addEventListener('click', () => (location.hash = tr.dataset.href)));
+    $$('tr[data-href]').forEach((tr) => tr.addEventListener('click', (e) => {
+      if (e.target.closest('a')) return;
+      location.hash = tr.dataset.href;
+    }));
   }
 
   async function brandForm(id) {
-    const [accounts, settingsData, brand] = await Promise.all([
+    const [accounts, settingsData, brand, crmUsers] = await Promise.all([
       adminApi('/manage/psp-accounts'),
       adminApi('/manage/settings'),
       id ? adminApi(`/manage/brands/${encodeURIComponent(id)}`) : Promise.resolve(null),
+      id ? adminApi(`/manage/brands/${encodeURIComponent(id)}/crm-users`) : Promise.resolve({ data: [] }),
     ]);
-    const b = brand ?? { name: '', status: 'ACTIVE', allowedOrigins: [], callbackUrl: '', pspAccountIds: [] };
+    const b = brand ?? { name: '', status: 'ACTIVE', allowedOrigins: [clientOrigin], callbackUrl: '', pspAccountIds: [] };
     view().innerHTML = `
-      <div class="topbar"><div><a href="#/brands" class="small">← Brands</a><h1>${id ? esc(b.name) : 'New brand'}</h1>
-        <p class="lead">${id ? `<span class="mono">${esc(b.id)}</span> · created ${time(b.createdAt)}` : 'A brand is a client (merchant) that sends payments through the platform.'}</p></div></div>
+      <div class="topbar"><div><a href="#/brands" class="small">← Brands</a><h1>${id ? esc(b.name) : 'Onboard a brand'}</h1>
+        <p class="lead">${id ? `<span class="mono">${esc(b.id)}</span> · <span class="mono">${esc(b.slug)}</span> · created ${time(b.createdAt)}` : 'A brand is a client company. Onboarding it creates its own CRM (with a first admin login), its customer portal and its API key.'}</p></div></div>
       <div id="key-panel"></div>
       <div class="grid cols-2">
         <form class="card form" id="brand-form" data-testid="brand-form" autocomplete="off">
           <h2>Brand details</h2>
           <label class="field">Brand name<input name="name" id="brand-name" required maxlength="60" value="${esc(b.name)}" placeholder="e.g. Orbit Sportsbook"></label>
           ${id ? `<label class="field">Status<select name="status" id="brand-status"><option ${b.status === 'ACTIVE' ? 'selected' : ''}>ACTIVE</option><option ${b.status === 'DISABLED' ? 'selected' : ''}>DISABLED</option></select>
-            <span class="hint">A disabled brand's API key is refused (403 BRAND_DISABLED).</span></label>` : ''}
+            <span class="hint">A disabled brand's API key, CRM and client portal are all refused.</span></label>` : `
+          <h2 style="margin-top:4px">First CRM admin</h2>
+          <div class="row">
+            <label class="field">Admin name<input name="adminName" id="crm-admin-name" required maxlength="60" placeholder="e.g. Olga Ops"></label>
+            <label class="field">Admin email<input name="adminEmail" id="crm-admin-email" type="email" required placeholder="olga@orbit.example"></label>
+          </div>
+          <span class="hint muted small">They sign in to the brand's CRM with a one-time password shown after you create the brand, and can add their own team there.</span>`}
           <label class="field">Allowed origins (production site URLs)
             <textarea name="allowedOrigins" id="brand-origins" placeholder="https://www.orbit-sportsbook.com&#10;https://m.orbit-sportsbook.com">${esc(b.allowedOrigins.join('\n'))}</textarea>
-            <span class="hint">One origin per line (scheme + host + optional port, no path). Browser calls from any other origin are refused with 403 ORIGIN_NOT_ALLOWED. The demo Client Portal runs on <code>${esc(CFG.links.client)}</code>.</span></label>
+            <span class="hint">One origin per line (scheme + host + optional port, no path). Browser calls from other origins are refused (403 ORIGIN_NOT_ALLOWED). Keep <code>${esc(clientOrigin)}</code> so the brand's PayRoute-hosted client portal works.</span></label>
           <label class="field">Callback URL
             <input name="callbackUrl" id="brand-callback" value="${esc(b.callbackUrl || '')}" placeholder="https://api.orbit-sportsbook.com/payroute/callbacks">
             <span class="hint">We POST a signed status update here on every payment status change.</span></label>
@@ -138,9 +160,16 @@
               <span><b>${esc(a.name)}</b> ${a.enabled ? '' : badge('DISABLED')}<br><span class="muted small">${esc(a.providerName)} · ${esc(a.supportedTypes.join(' + '))} · ${a.currencies.map(esc).join(', ')} · priority ${a.priority}</span></span></label>`).join('') || '<div class="muted">No PSP accounts yet. <a href="#/psp-accounts/new">Add one first.</a></div>'}
             </div></div>
           <div id="brand-error"></div>
-          <div class="inline"><button type="submit" id="brand-save" data-testid="brand-save">${id ? 'Save changes' : 'Create brand'}</button><a class="btn secondary" href="#/brands">Cancel</a></div>
+          <div class="inline"><button type="submit" id="brand-save" data-testid="brand-save">${id ? 'Save changes' : 'Onboard brand'}</button><a class="btn secondary" href="#/brands">Cancel</a></div>
         </form>
         ${id ? `<div>
+          <div class="card"><h2>Brand pages</h2><dl class="kv">
+            <dt>CRM (back office)</dt><dd><a href="${esc(brandUrl('crm', b.slug))}" target="_blank" rel="noopener" data-testid="brand-crm-link">${esc(brandUrl('crm', b.slug))}</a></dd>
+            <dt>Client portal</dt><dd><a href="${esc(brandUrl('client', b.slug))}" target="_blank" rel="noopener" data-testid="brand-portal-link">${esc(brandUrl('client', b.slug))}</a></dd></dl></div>
+          <div class="card flush"><h2>CRM logins</h2><table data-testid="crm-users-table"><thead><tr><th>User</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
+            ${crmUsers.data.map((u) => `<tr><td><b>${esc(u.name)}</b><div class="muted small">${esc(u.email)}</div></td><td>${badge(u.role)}</td><td>${badge(u.status)}</td>
+              <td class="right"><button type="button" class="secondary small" data-reset-user="${esc(u.id)}">Reset password</button></td></tr>`).join('')}
+          </tbody></table><p class="small muted" style="padding:0 20px">The brand's admins manage their own team inside their CRM. Use reset only when an admin is locked out.</p></div>
           <div class="card"><h2>API integration</h2>
             <dl class="kv">
               <dt>API base URL</dt><dd class="mono">${esc(settingsData.publicApiUrl)}</dd>
@@ -150,13 +179,10 @@
             </dl>
             <div class="inline" style="margin-top:14px"><button class="danger small" id="rotate-key" type="button" data-testid="rotate-key">Rotate API key</button></div>
           </div>
-          <div class="card"><h2>Example request</h2>
-            <pre class="secret" style="display:block;white-space:pre-wrap">curl -X POST ${esc(settingsData.publicApiUrl)}/payments/deposit \\
-  -H "X-Api-Key: ${esc(b.apiKeyPrefix)}…" \\
-  -H "Idempotency-Key: $(uuidgen)" \\
-  -H "Content-Type: application/json" \\
-  -d '{"amount": 100, "currency": "USD", "customerId": "c-1001"}'</pre></div>
-        </div>` : `<div class="card"><h2>What happens next</h2><p class="small">After you create the brand you get its <b>API key once</b>. Copy it into the brand's backend, or into the Client Portal ("Use another API key") to try it out. Only a hash of the key is stored.</p></div>`}
+        </div>` : `<div class="card"><h2>What onboarding creates</h2><ul class="small" style="margin:0;padding-left:18px">
+            <li>The brand's own <b>CRM</b> at <code>${esc(CFG.links.crm)}&lt;brand&gt;/</code>, with the admin above</li>
+            <li>Its <b>client portal</b> at <code>${esc(CFG.links.client)}&lt;brand&gt;/</code>, where its customers sign up and pay</li>
+            <li>An <b>API key</b> for its own systems (shown once; only a hash is stored)</li></ul></div>`}
       </div>`;
 
     if (id) {
@@ -171,9 +197,15 @@
           okClass: 'danger',
           onOk: async () => {
             const r = await adminApi(`/manage/brands/${encodeURIComponent(id)}/rotate-key`, { method: 'POST' });
-            showKey(r.apiKey, r.name, 'API key rotated');
+            showOnboarding({ title: `New API key for ${r.name}`, apiKey: r.apiKey });
             toast('API key rotated');
           },
+        }),
+      );
+      $$('[data-reset-user]').forEach((btn) =>
+        btn.addEventListener('click', async () => {
+          const out = await adminApi(`/manage/brands/${encodeURIComponent(id)}/crm-users/${btn.dataset.resetUser}/reset-password`, { method: 'POST' });
+          showOnboarding({ title: `Password reset for ${out.user.email}`, crm: { email: out.user.email, password: out.temporaryPassword, url: brandUrl('crm', b.slug) } });
         }),
       );
     }
@@ -188,6 +220,7 @@
         pspAccountIds: f.getAll('psp').map(String),
       };
       if (id) body.status = String(f.get('status'));
+      else body.crmAdmin = { name: String(f.get('adminName')), email: String(f.get('adminEmail')) };
       $('#brand-save').disabled = true;
       $('#brand-error').innerHTML = '';
       try {
@@ -197,10 +230,15 @@
           $('#brand-save').disabled = false;
         } else {
           const created = await adminApi('/manage/brands', { method: 'POST', body });
-          toast(`Brand ${created.name} created`);
+          toast(`${created.name} onboarded`);
           history.replaceState(null, '', `#/brands/${created.id}`);
           await brandForm(created.id);
-          showKey(created.apiKey, created.name, 'Brand created');
+          showOnboarding({
+            title: `${created.name} is onboarded`,
+            apiKey: created.apiKey,
+            crm: { email: created.crmAdmin.email, password: created.crmAdmin.temporaryPassword, url: brandUrl('crm', created.slug) },
+            portal: brandUrl('client', created.slug),
+          });
         }
       } catch (e) {
         $('#brand-error').innerHTML = errorHtml(e);
@@ -209,13 +247,119 @@
     });
   }
 
-  function showKey(apiKey, name, title) {
-    $('#key-panel').innerHTML = `<div class="card" data-testid="api-key-panel" style="border-color:var(--accent)">
-      <h2>${esc(title)}: API key for ${esc(name)}</h2>
-      <p class="small">Copy it now. It is <b>not shown again</b>; only its SHA-256 hash is stored.</p>
-      <div class="secret"><span style="flex:1" data-testid="api-key-value">${esc(apiKey)}</span><button class="small" data-copy="${esc(apiKey)}">Copy</button></div>
-      <p class="small muted" style="margin-bottom:0">Try it: open the <a href="${esc(CFG.links.client)}" target="_blank" rel="noopener">Client Portal</a> → "Use another API key" and paste it.</p></div>`;
+  /** One-time secrets after onboarding / rotation / reset. Nothing here is shown again. */
+  function showOnboarding({ title, apiKey, crm, portal }) {
+    const secret = (label, value, testid) =>
+      `<div class="small muted" style="margin:10px 0 4px">${label}</div><div class="secret"><span style="flex:1" data-testid="${testid}">${esc(value)}</span><button class="small" data-copy="${esc(value)}">Copy</button></div>`;
+    $('#key-panel').innerHTML = `<div class="card" data-testid="onboarding-panel" style="border-color:var(--accent)">
+      <h2>${esc(title)}</h2>
+      <p class="small" style="margin:0">Copy these now. They are <b>not shown again</b>; only hashes are stored.</p>
+      ${crm ? `<div class="small muted" style="margin:10px 0 4px">CRM sign-in at <a href="${esc(crm.url)}" target="_blank" rel="noopener" data-testid="onboarding-crm-url">${esc(crm.url)}</a></div>
+        <div class="secret"><span style="flex:1"><span data-testid="crm-admin-email">${esc(crm.email)}</span> · <span data-testid="crm-admin-password">${esc(crm.password)}</span></span><button class="small" data-copy="${esc(crm.password)}">Copy password</button></div>` : ''}
+      ${apiKey ? secret('API key (for the brand\'s own servers)', apiKey, 'api-key-value') : ''}
+      ${portal ? `<p class="small" style="margin:12px 0 0">Customers sign up at <a href="${esc(portal)}" target="_blank" rel="noopener" data-testid="onboarding-portal-url">${esc(portal)}</a></p>` : ''}
+    </div>`;
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  /* ------------------------------------------------------------ transactions (all brands, read-only) */
+  async function transactions() {
+    const params = new URLSearchParams((location.hash.split('?')[1]) || '');
+    const brands = await adminApi('/manage/brands');
+    const opt = (vals, sel) => `<option value="">All</option>` + vals.map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('');
+    view().innerHTML = `
+      <div class="topbar"><div><h1>Transactions</h1><p class="lead">All brands, read-only. Approvals and refunds are done by each brand in its own CRM.</p></div></div>
+      <form class="card inline" id="filters" style="align-items:end">
+        <label class="field" style="min-width:170px">Brand<select name="brandId">${opt(brands.map((b) => [b.id, b.name]), params.get('brandId'))}</select></label>
+        <label class="field" style="min-width:170px">Status<select name="status">${opt(STATUSES.map((s) => [s, s]), params.get('status'))}</select></label>
+        <label class="field" style="min-width:140px">Type<select name="type">${opt([['DEPOSIT', 'Deposit'], ['WITHDRAWAL', 'Withdrawal']], params.get('type'))}</select></label>
+        <label class="field" style="flex:1;min-width:220px">Search<input name="q" placeholder="payment id, customer or PSP reference" value="${esc(params.get('q') || '')}"></label>
+        <button type="submit">Apply</button></form>
+      <div class="card flush" id="tx"></div>`;
+    $('#filters').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const q = new URLSearchParams();
+      for (const [k, v] of new FormData(e.target)) if (v) q.set(k, String(v));
+      location.hash = `#/transactions${q.toString() ? '?' + q : ''}`;
+    });
+    let last = null;
+    const load = async () => {
+      const q = new URLSearchParams(params);
+      q.set('limit', '200');
+      const r = await adminApi(`/manage/payments?${q}`);
+      const box = $('#tx');
+      if (!box) return;
+      const sig = r.data.map((p) => `${p.id}:${p.status}:${p.refundedAmount}`).join(',');
+      if (sig === last) return;
+      last = sig;
+      box.innerHTML = `<table data-testid="tx-table"><thead><tr><th>Created</th><th>Payment</th><th>Brand</th><th>Type</th><th>Customer</th><th class="num">Amount</th><th>PSP account</th><th>Status</th></tr></thead><tbody>
+        ${r.data.map((p) => `<tr class="clickable" data-href="#/transactions/${esc(p.id)}" data-testid="tx-row" data-payment-id="${esc(p.id)}">
+          <td class="small nowrap">${time(p.createdAt)}</td><td class="mono small">${esc(p.id)}</td><td>${esc(p.brandName)}</td>
+          <td>${p.type === 'DEPOSIT' ? 'Deposit' : 'Withdrawal'}</td><td class="small">${esc(p.customerEmail || p.customerId || '-')}</td>
+          <td class="num nowrap">${money(p.amount, p.currency)}</td><td class="small">${esc(p.pspAccountName || '-')}</td><td>${badge(p.status)}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">No transactions match</td></tr>'}
+        </tbody></table>`;
+      $$('tr[data-href]', box).forEach((tr) => tr.addEventListener('click', () => (location.hash = tr.dataset.href)));
+    };
+    await load();
+    pageTimer = setInterval(load, 5000);
+  }
+
+  async function txDetail(id) {
+    const p = await adminApi(`/manage/payments/${encodeURIComponent(id)}`);
+    const brandsList = await adminApi('/manage/brands');
+    const b = brandsList.find((x) => x.id === p.brandId);
+    const rows = (list, cols, empty) => (list.length ? list.map(cols).join('') : `<tr><td colspan="8" class="empty">${empty}</td></tr>`);
+    view().innerHTML = `
+      <div class="topbar"><div><a href="#/transactions" class="small">← Transactions</a>
+        <h1><span class="mono">${esc(p.id)}</span> ${badge(p.status)}</h1>
+        <p class="lead">${esc(p.brandName)} · ${p.type === 'DEPOSIT' ? 'Deposit' : 'Withdrawal'} · ${money(p.amount, p.currency)} · ${esc(p.customerEmail || p.customerId || '-')}</p></div>
+        ${b ? `<div class="actions"><a class="btn secondary" href="${esc(brandUrl('crm', b.slug))}#/transactions/${esc(p.id)}" target="_blank" rel="noopener">Open in ${esc(b.name)} CRM ↗</a></div>` : ''}</div>
+      <div class="grid cols-2">
+        <div class="card"><h2>Summary</h2><dl class="kv">
+          <dt>PSP account</dt><dd>${esc(p.pspAccountName || '-')}</dd><dt>PSP reference</dt><dd class="mono">${esc(p.pspReference || '-')}</dd>
+          <dt>Routing</dt><dd>${p.routingMode === 'AUTO' ? 'Auto' : `Selected ${esc(p.requestedPspAccountId)}`}</dd>
+          <dt>Settlement</dt><dd>${p.settlement ? `${money(p.settlement.amount, p.settlement.currency)} @ ${p.settlement.fxRate}` : '-'}</dd>
+          <dt>Refunded</dt><dd>${money(p.refundedAmount, p.currency)}</dd><dt>Failure reason</dt><dd>${esc(p.failureReason || '-')}</dd>
+          ${p.approval ? `<dt>Approval</dt><dd>${p.approval.decidedBy ? `${esc(p.approval.decidedBy)} · ${time(p.approval.decidedAt)}` : 'waiting (brand CRM)'}</dd>` : ''}</dl></div>
+        <div class="card flush"><h2>State history</h2><table><thead><tr><th>At</th><th>To</th><th>By</th></tr></thead><tbody>
+          ${rows(p.events, (e) => `<tr><td class="small nowrap">${time(e.at)}</td><td>${badge(e.to)}</td><td class="small mono">${esc(e.source)}</td></tr>`, 'No events')}</tbody></table></div>
+      </div>
+      <div class="card flush"><h2>Routing attempts</h2><table><thead><tr><th>#</th><th>PSP account</th><th>Outcome</th><th>HTTP</th><th class="num">Latency</th></tr></thead><tbody>
+        ${rows(p.routingAttempts, (a, i) => `<tr><td>${i + 1}</td><td class="mono small">${esc(a.pspAccountId)}</td><td>${esc(a.outcome)}</td><td>${esc(a.httpStatus ?? '-')}</td><td class="num">${a.latencyMs ?? '-'} ms</td></tr>`, 'No attempts')}</tbody></table></div>
+      <div class="card flush"><h2>PSP webhooks received</h2><table><thead><tr><th>Received</th><th>Signature</th><th>Result</th></tr></thead><tbody>
+        ${rows(p.webhooks, (w) => `<tr><td class="small nowrap">${time(w.receivedAt)}</td><td>${w.signatureValid ? badge('VALID') : badge('INVALID')}</td><td class="small">${esc(w.result || w.rejectionReason || '')}</td></tr>`, 'None yet')}</tbody></table></div>`;
+  }
+
+  /* ------------------------------------------------------------ reconciliation */
+  async function reconciliation() {
+    const today = new Date().toISOString().slice(0, 10);
+    view().innerHTML = `
+      <div class="topbar"><div><h1>Reconciliation</h1><p class="lead">Compare platform records with each PSP account's daily report (UTC), across all brands.</p></div></div>
+      <form class="card inline" id="rec-form" style="align-items:end"><label class="field">Date<input type="date" id="rec-date" value="${today}"></label><button type="submit" id="rec-run" data-testid="rec-run">Run reconciliation</button></form>
+      <div id="rec"></div>`;
+    const run = async (e) => {
+      e?.preventDefault();
+      $('#rec').innerHTML = '<p class="muted">Running…</p>';
+      try {
+        const r = await adminApi(`/manage/reconciliation/daily?date=${$('#rec-date').value}`);
+        $('#rec').innerHTML = `
+          <div class="kpis"><div class="kpi" data-testid="rec-matched"><b>${r.summary.matched}</b><span>Matched</span></div>
+            <div class="kpi"><b>${r.summary.inFlight}</b><span>In flight</span></div>
+            <div class="kpi" data-testid="rec-mismatched"><b>${r.summary.mismatched}</b><span>Breaks</span></div></div>
+          <div class="card flush"><h2>By PSP account</h2><table><thead><tr><th>Account</th><th>Reachable</th><th class="num">Ours</th><th class="num">PSP</th><th class="num">Matched</th><th class="num">Breaks</th></tr></thead><tbody>
+            ${r.psps.map((x) => `<tr><td>${esc(x.name)}</td><td>${x.reachable ? badge('UP') : badge('DOWN')}</td><td class="num">${x.orchestratorCount ?? '-'}</td><td class="num">${x.pspCount ?? '-'}</td><td class="num">${x.matched ?? '-'}</td><td class="num">${x.mismatched ?? '-'}</td></tr>`).join('')}
+          </tbody></table></div>
+          <div class="card flush"><h2>Breaks</h2><table data-testid="rec-breaks"><thead><tr><th>Type</th><th>Payment</th><th>PSP ref</th><th>Ours</th><th>PSP</th></tr></thead><tbody>
+            ${r.mismatches.map((m) => `<tr><td>${badge(m.type)}</td><td>${m.orchestrator ? `<a class="mono small" href="#/transactions/${esc(m.paymentId)}">${esc(m.paymentId)}</a>` : `<span class="mono small">${esc(m.paymentId || '-')}</span>`}</td>
+              <td class="mono small">${esc(m.pspReference)}</td><td class="small">${m.orchestrator ? `${esc(m.orchestrator.status)} · ${money(m.orchestrator.amount, m.orchestrator.currency)}` : '-'}</td>
+              <td class="small">${m.pspRecord ? `${esc(m.pspRecord.status)} · ${money(m.pspRecord.amount, m.pspRecord.currency)}` : '-'}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No breaks. Everything reconciles.</td></tr>'}
+          </tbody></table></div>`;
+      } catch (err) {
+        $('#rec').innerHTML = errorHtml(err);
+      }
+    };
+    $('#rec-form').addEventListener('submit', run);
+    run();
   }
 
   /* ------------------------------------------------------------ PSP accounts */

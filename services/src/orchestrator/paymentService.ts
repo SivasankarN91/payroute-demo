@@ -9,6 +9,7 @@ import { callPsp, PspCallError } from './pspClient.js';
 import { addEvent, getPayment, insertPayment, newId, transition, type PaymentRow, type RoutingAttempt } from './repo.js';
 import type { PaymentStatus } from './stateMachine.js';
 import { notifyBrand } from './notifier.js';
+import { assertCustomerMayPay } from './identity.js';
 
 export interface CreatePaymentInput {
   type: PaymentType;
@@ -60,6 +61,7 @@ async function candidatesFor(db: Db, brandId: string, input: { type: PaymentType
  * The route is validated up front so a customer never gets a payment that can't go anywhere.
  */
 export async function createPayment(db: Db, log: Logger, brand: Brand, input: CreatePaymentInput, requestId?: string): Promise<PaymentRow> {
+  await assertCustomerMayPay(db, brand.id, input.customerId, input.type);
   const { list, explicit } = await candidatesFor(db, brand.id, input);
   if (list.length === 0) {
     throw new ApiError(422, 'NO_ROUTE', `No PSP enabled for ${brand.name} supports ${input.type} ${input.amount} ${input.currency}`);
@@ -167,25 +169,33 @@ async function routePayment(
 
 /* ------------------------------------------------------------------ Back-office decisions */
 
-const cleanOperator = (op: string) => op.replace(/[^\w .@-]/g, '').slice(0, 40) || 'operator';
+const cleanOperator = (op: string) => op.replace(/[^\w .@+-]/g, '').slice(0, 80) || 'operator';
 
 /**
- * Approve a withdrawal: claim the decision atomically (two operators clicking at once can't
- * both send it to a PSP), then route it with the brand's CURRENT PSP configuration.
+ * Approve a withdrawal (done by the brand's own CRM staff): claim the decision atomically (two
+ * operators clicking at once can't both send it to a PSP), re-check the customer, then route it
+ * with the brand's CURRENT PSP configuration.
  */
-export async function approvePayment(db: Db, log: Logger, id: string, operatorRaw: string, requestId?: string) {
+export async function approvePayment(db: Db, log: Logger, id: string, operatorRaw: string, brandId: string, requestId?: string) {
   const operator = cleanOperator(operatorRaw);
   const p = await getPayment(db, id);
-  if (!p) throw new ApiError(404, 'PAYMENT_NOT_FOUND', `Payment ${id} not found`);
+  if (!p || p.brand_id !== brandId) throw new ApiError(404, 'PAYMENT_NOT_FOUND', `Payment ${id} not found`);
   if (p.type !== 'WITHDRAWAL') throw new ApiError(422, 'APPROVAL_NOT_REQUIRED', 'Only withdrawals go through approval');
   if (p.status !== 'AWAITING_APPROVAL') throw new ApiError(409, 'INVALID_PAYMENT_STATE', `Payment is ${p.status}; only AWAITING_APPROVAL can be approved`);
+  try {
+    // The customer may have been blocked, or KYC revoked, since the request.
+    await assertCustomerMayPay(db, brandId, p.customer_id, 'WITHDRAWAL');
+  } catch (e) {
+    if (e instanceof ApiError) throw new ApiError(409, 'CUSTOMER_NOT_ELIGIBLE', `Can't approve: ${e.message}. Reject it instead.`, { reason: e.code });
+    throw e;
+  }
   const claim = await db.query(
     `UPDATE payments SET decided_by = $2, decided_at = now(), updated_at = now()
      WHERE id = $1 AND status = 'AWAITING_APPROVAL' AND decided_by IS NULL RETURNING id`,
     [id, operator],
   );
   if (!claim.rows[0]) throw new ApiError(409, 'ALREADY_DECIDED', 'Another operator already decided this payment');
-  await addEvent(db, id, 'AWAITING_APPROVAL', 'APPROVED', `backoffice:${operator}`, { decision: 'APPROVED' });
+  await addEvent(db, id, 'AWAITING_APPROVAL', 'APPROVED', `crm:${operator}`, { decision: 'APPROVED' });
   log.info('withdrawal_approved', { requestId, paymentId: id, operator });
 
   let candidates: PspAccount[] = [];
@@ -210,13 +220,13 @@ export async function approvePayment(db: Db, log: Logger, id: string, operatorRa
   return (await getPayment(db, id))!;
 }
 
-export async function rejectPayment(db: Db, log: Logger, id: string, operatorRaw: string, reason: unknown, requestId?: string) {
+export async function rejectPayment(db: Db, log: Logger, id: string, operatorRaw: string, reason: unknown, brandId: string, requestId?: string) {
   const operator = cleanOperator(operatorRaw);
   if (typeof reason !== 'string' || reason.trim().length < 3 || reason.length > 200) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'reason is required (3-200 characters)');
   }
   const p = await getPayment(db, id);
-  if (!p) throw new ApiError(404, 'PAYMENT_NOT_FOUND', `Payment ${id} not found`);
+  if (!p || p.brand_id !== brandId) throw new ApiError(404, 'PAYMENT_NOT_FOUND', `Payment ${id} not found`);
   if (p.type !== 'WITHDRAWAL') throw new ApiError(422, 'APPROVAL_NOT_REQUIRED', 'Only withdrawals go through approval');
   if (p.status !== 'AWAITING_APPROVAL') throw new ApiError(409, 'INVALID_PAYMENT_STATE', `Payment is ${p.status}; only AWAITING_APPROVAL can be rejected`);
   const done = await transition(
@@ -224,7 +234,7 @@ export async function rejectPayment(db: Db, log: Logger, id: string, operatorRaw
     id,
     'AWAITING_APPROVAL',
     'REJECTED',
-    `backoffice:${operator}`,
+    `crm:${operator}`,
     { decided_by: operator, decided_at: 'NOW()', decision_reason: reason.trim(), failure_reason: 'REJECTED_BY_OPERATOR' },
     { decision: 'REJECTED', reason: reason.trim() },
     'decided_by IS NULL',

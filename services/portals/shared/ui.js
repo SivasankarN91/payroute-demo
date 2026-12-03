@@ -111,7 +111,30 @@
     }
   });
 
-  /* ---------- admin session (console + back office) ---------- */
+  /* ---------- per-brand URLs: <basePath><brand-slug>/ ---------- */
+  function slugFromPath() {
+    const base = CFG.basePath || '/';
+    let p = location.pathname;
+    if (p.startsWith(base)) p = p.slice(base.length);
+    const seg = p.split('/').filter(Boolean)[0];
+    return seg && /^[a-z0-9][a-z0-9-]*$/.test(seg) ? seg : null;
+  }
+  /** Absolute link to a brand's page in another portal, e.g. brandUrl('crm', 'acme-trading'). */
+  const brandUrl = (portal, slug) => `${CFG.links[portal]}${slug}/`;
+
+  /** Bearer-token store for CRM users / customers, kept per brand. */
+  function tokenStore(kind, slug) {
+    const key = `payroute.${kind}.${slug}.token`;
+    return {
+      get: () => localStorage.getItem(key),
+      set: (t) => localStorage.setItem(key, t),
+      clear: () => localStorage.removeItem(key),
+    };
+  }
+  const bearerApi = (store) => (path, opts = {}) =>
+    api(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: `Bearer ${store.get() || ''}` } });
+
+  /* ---------- admin session (console) ---------- */
   const SESSION_KEY = `payroute.${CFG.portal}.session`;
   const session = {
     get() {
@@ -175,5 +198,8 @@
     else addPill();
   }
 
-  window.UI = { CFG, esc, $, $$, api, adminApi, ApiError, errorHtml, toast, badge, money, time, uuid, modal, session, renderLogin };
+  window.UI = {
+    CFG, esc, $, $$, api, adminApi, ApiError, errorHtml, toast, badge, money, time, uuid, modal, session, renderLogin,
+    slugFromPath, brandUrl, tokenStore, bearerApi,
+  };
 })();

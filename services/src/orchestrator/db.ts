@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS psp_accounts (
 CREATE TABLE IF NOT EXISTS brands (
   id               TEXT PRIMARY KEY,
   name             TEXT NOT NULL UNIQUE,
+  slug             TEXT NOT NULL UNIQUE,  -- used in the brand's CRM and client portal URLs
   status           TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','DISABLED')),
   api_key_hash     TEXT NOT NULL UNIQUE, -- only the SHA-256 of the key is stored
   api_key_prefix   TEXT NOT NULL,
@@ -49,6 +50,47 @@ CREATE TABLE IF NOT EXISTS brand_psp_accounts (
   brand_id        TEXT NOT NULL REFERENCES brands(id),
   psp_account_id  TEXT NOT NULL REFERENCES psp_accounts(id),
   PRIMARY KEY (brand_id, psp_account_id)
+);
+
+-- People ------------------------------------------------------------------------
+-- Staff of a brand who use the brand's CRM (back office).
+CREATE TABLE IF NOT EXISTS brand_users (
+  id             TEXT PRIMARY KEY,
+  brand_id       TEXT NOT NULL REFERENCES brands(id),
+  email          TEXT NOT NULL,
+  name           TEXT NOT NULL,
+  role           TEXT NOT NULL CHECK (role IN ('ADMIN','AGENT')),
+  password_hash  TEXT NOT NULL,            -- scrypt, salted
+  status         TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','DISABLED')),
+  last_login_at  TIMESTAMPTZ,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (brand_id, email)
+);
+
+-- End users of a brand (they deposit / withdraw on the brand's client portal).
+CREATE TABLE IF NOT EXISTS customers (
+  id             TEXT PRIMARY KEY,
+  brand_id       TEXT NOT NULL REFERENCES brands(id),
+  email          TEXT NOT NULL,
+  name           TEXT NOT NULL,
+  country        CHAR(2),
+  password_hash  TEXT,
+  status         TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','BLOCKED')),
+  kyc_status     TEXT NOT NULL DEFAULT 'PENDING' CHECK (kyc_status IN ('PENDING','VERIFIED','REJECTED')),
+  source         TEXT NOT NULL,            -- 'self-signup' or 'crm:<user email>'
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (brand_id, email)
+);
+
+-- Login sessions for CRM users and customers (only a hash of the bearer token is stored).
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash  TEXT PRIMARY KEY,
+  kind        TEXT NOT NULL CHECK (kind IN ('CRM','CUSTOMER')),
+  subject_id  TEXT NOT NULL,
+  brand_id    TEXT NOT NULL,
+  expires_at  TIMESTAMPTZ NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Transactions ----------------------------------------------------------------

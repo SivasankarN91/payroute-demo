@@ -3,40 +3,59 @@ package com.payroute.tests.ui.pages;
 import com.payroute.tests.config.TestConfig;
 import java.time.Duration;
 import org.openqa.selenium.By;
+import org.openqa.selenium.NoSuchElementException;
+import org.openqa.selenium.StaleElementReferenceException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.Select;
 import org.openqa.selenium.support.ui.WebDriverWait;
 
-/** Client Portal (a brand's cashier): pick a PSP and deposit / withdraw. */
+/** A brand's client portal (cashier) at CLIENT_PORTAL_URL/<brand-slug>/: sign up / sign in, deposit, withdraw. */
 public class ClientPortalPage extends BasePage {
 
     public ClientPortalPage(WebDriver driver) {
         super(driver);
     }
 
-    /** Fresh start, connected as the seeded "Acme Trading" brand. */
-    public ClientPortalPage openAsAcme() {
-        driver.get(TestConfig.CLIENT_PORTAL_URL);
+    /** Fresh start (signed out) on a brand's cashier. */
+    public ClientPortalPage open(String brandSlug) {
+        driver.get(TestConfig.CLIENT_PORTAL_URL + "/" + brandSlug + "/");
         clearBrowserStorage();
         driver.navigate().refresh();
-        clickable(testId("use-brand-acme-trading")).click();
-        visible(testId("brand-name"));
-        waitForMethods();
+        visible(testId("auth-form"));
         return this;
+    }
+
+    public ClientPortalPage signUp(String name, String email, String password) {
+        clickable(testId("tab-signup")).click();
+        type(testId("signup-name"), name);
+        type(testId("auth-email"), email);
+        type(testId("auth-password"), password);
+        clickable(testId("auth-submit")).click();
+        waitForCashier();
+        return this;
+    }
+
+    public ClientPortalPage signIn(String email, String password) {
+        type(testId("auth-email"), email);
+        type(testId("auth-password"), password);
+        clickable(testId("auth-submit")).click();
+        waitForCashier();
+        return this;
+    }
+
+    private void waitForCashier() {
+        visible(testId("customer-name"));
+        waitForMethods();
     }
 
     public String brandName() {
         return visible(testId("brand-name")).getText().trim();
     }
 
-    public ClientPortalPage customer(String customerId) {
-        WebElement input = visible(testId("customer-id"));
-        input.clear();
-        input.sendKeys(customerId);
-        input.sendKeys(org.openqa.selenium.Keys.TAB); // 'change' event
-        return this;
+    public String kycStatus() {
+        return status(visible(testId("kyc-status")));
     }
 
     public ClientPortalPage deposit() {
@@ -48,6 +67,18 @@ public class ClientPortalPage extends BasePage {
     public ClientPortalPage withdraw() {
         clickable(testId("tab-withdrawal")).click();
         waitForMethods();
+        return this;
+    }
+
+    public boolean isWithdrawLockedByKyc() {
+        return !all(testId("kyc-note")).isEmpty() && !driver.findElement(testId("submit-payment")).isEnabled();
+    }
+
+    /** The cashier polls the customer's profile; waits until withdrawals unlock after the CRM verifies KYC. */
+    public ClientPortalPage waitForWithdrawUnlocked() {
+        new WebDriverWait(driver, Duration.ofSeconds(15))
+                .ignoring(StaleElementReferenceException.class)
+                .until(d -> d.findElements(testId("kyc-note")).isEmpty() && d.findElement(testId("submit-payment")).isEnabled());
         return this;
     }
 
@@ -68,9 +99,9 @@ public class ClientPortalPage extends BasePage {
     /** "auto" or a PSP account id such as psa_betapay_main. */
     public ClientPortalPage paymentMethod(String methodId) {
         By card = testId("method-" + methodId);
-        wait.until(d -> !d.findElement(card).getAttribute("class").contains("disabled"));
+        wait.ignoring(StaleElementReferenceException.class).until(d -> !d.findElement(card).getAttribute("class").contains("disabled"));
         clickable(card).click();
-        wait.until(d -> d.findElement(card).getAttribute("class").contains("selected"));
+        wait.ignoring(StaleElementReferenceException.class).until(d -> d.findElement(card).getAttribute("class").contains("selected"));
         return this;
     }
 
@@ -95,27 +126,21 @@ public class ClientPortalPage extends BasePage {
 
     public ClientPortalPage waitForResultStatus(String expected) {
         new WebDriverWait(driver, Duration.ofSeconds(TestConfig.WEBHOOK_WAIT_SECONDS))
+                .ignoring(StaleElementReferenceException.class)
                 .until(d -> expected.equals(status(d.findElement(testId("result-status")))));
         return this;
-    }
-
-    /** Status shown in "My transactions" for a payment (the list refreshes itself every few seconds). */
-    public String historyStatus(String paymentId) {
-        By row = By.cssSelector("[data-testid='history-row'][data-payment-id='" + paymentId + "']");
-        return status(visible(row).findElement(testId("status-badge")));
     }
 
     public ClientPortalPage waitForHistoryStatus(String paymentId, String expected) {
         By row = By.cssSelector("[data-testid='history-row'][data-payment-id='" + paymentId + "']");
         new WebDriverWait(driver, Duration.ofSeconds(TestConfig.WEBHOOK_WAIT_SECONDS))
-                .ignoring(org.openqa.selenium.StaleElementReferenceException.class)
-                .ignoring(org.openqa.selenium.NoSuchElementException.class)
+                .ignoring(StaleElementReferenceException.class)
+                .ignoring(NoSuchElementException.class)
                 .until(d -> expected.equals(status(d.findElement(row).findElement(testId("status-badge")))));
         return this;
     }
 
     private void waitForMethods() {
-        wait.ignoring(org.openqa.selenium.StaleElementReferenceException.class)
-                .until(d -> !d.findElements(testId("method-auto")).isEmpty());
+        wait.ignoring(StaleElementReferenceException.class).until(d -> !d.findElements(testId("method-auto")).isEmpty());
     }
 }

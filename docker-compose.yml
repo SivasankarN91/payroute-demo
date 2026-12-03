@@ -1,5 +1,6 @@
 # PayRoute demo: `docker compose up --build` starts Postgres, the orchestrator, three mock PSPs
-# and the three portals (console, client portal, back office). All secrets here are FAKE demo values.
+# and the three portal apps: console (platform), client portal and CRM (both per brand, at /<brand>/).
+# All secrets here are FAKE demo values.
 x-service: &service
   build: ./services
   image: payroute-services:local
@@ -29,7 +30,7 @@ x-portal-env: &portal-env
   PUBLIC_API_URL: http://localhost:8080 # what the BROWSER uses to reach the API
   CONSOLE_URL: http://localhost:3000
   CLIENT_PORTAL_URL: http://localhost:3001
-  BACKOFFICE_URL: http://localhost:3002
+  CRM_URL: http://localhost:3002
   ADMIN_TOKEN: demo-admin-token
 
 services:
@@ -101,7 +102,7 @@ services:
     environment: { <<: *portal-env, PORTAL: client, PORT: "3001" }
     ports: ["3001:3001"]
 
-  backoffice:
+  crm:
     <<: *portal
-    environment: { <<: *portal-env, PORTAL: backoffice, PORT: "3002" }
+    environment: { <<: *portal-env, PORTAL: crm, PORT: "3002" }
     ports: ["3002:3002"]

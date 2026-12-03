@@ -1,21 +1,20 @@
 import type { Db } from './db.js';
 import type { Logger } from '../shared/logger.js';
 import { PSP_PROFILES } from '../shared/pspProfiles.js';
+import { DEMO_BRANDS, DEMO_PASSWORD } from '../shared/demo.js';
 import { config, providerDefaultBaseUrl } from './config.js';
 import { createAccount, createBrand } from './configRepo.js';
+import { createBrandUser, createCustomer } from './identity.js';
+
+export { DEMO_BRANDS };
 
 /**
  * First-run demo data (only when there are no brands yet):
  *  - one PSP account per provider, using each simulator's built-in sandbox merchant
- *  - "Acme Trading": all three PSP accounts
- *  - "Nova Games": AlphaPay + CryptoPay only (shows per-brand PSP configuration)
- * The API keys are fixed, FAKE demo values so the client portal and tests work out of the box.
+ *  - "Acme Trading" (all three PSP accounts) and "Nova Games" (AlphaPay + CryptoPay), each with
+ *    its own CRM admin (+ an agent for Acme) and a few customers in different KYC states
+ * All keys and passwords are FAKE demo values (see src/shared/demo.ts).
  */
-export const DEMO_BRANDS = [
-  { id: 'brd_acme', name: 'Acme Trading', apiKey: 'pk_test_demo_acme_trading_0001', accounts: ['psa_alphapay_main', 'psa_betapay_main', 'psa_cryptopay_main'] },
-  { id: 'brd_nova', name: 'Nova Games', apiKey: 'pk_test_demo_nova_games_0002', accounts: ['psa_alphapay_main', 'psa_cryptopay_main'] },
-];
-
 export async function seedIfEmpty(db: Db, log: Logger) {
   const { rows } = await db.query('SELECT count(*)::int AS n FROM brands');
   if (rows[0].n > 0) return;
@@ -43,6 +42,7 @@ export async function seedIfEmpty(db: Db, log: Logger) {
   }
 
   for (const b of DEMO_BRANDS) {
+    const [admin, ...others] = b.crmUsers;
     await createBrand(
       db,
       {
@@ -50,9 +50,19 @@ export async function seedIfEmpty(db: Db, log: Logger) {
         allowedOrigins: config.demoBrandOrigins,
         callbackUrl: config.demoBrandCallbackUrl,
         pspAccountIds: b.accounts,
+        crmAdmin: { name: admin.name, email: admin.email },
       },
-      { id: b.id, apiKey: b.apiKey, callbackSecret: `whsec_brand_demo_${b.id}` },
+      { id: b.id, apiKey: b.apiKey, callbackSecret: `whsec_brand_demo_${b.id}`, slug: b.slug, crmAdminId: admin.id, crmAdminPassword: DEMO_PASSWORD },
     );
+    for (const u of others) {
+      await createBrandUser(db, b.id, { name: u.name, email: u.email, role: u.role, password: DEMO_PASSWORD }, { id: u.id });
+    }
+    for (const c of b.customers) {
+      await createCustomer(db, b.id, { name: c.name, email: c.email, country: c.country, password: DEMO_PASSWORD }, 'seed', {
+        id: c.id,
+        kycStatus: c.kycStatus,
+      });
+    }
   }
-  log.info('demo_data_seeded', { brands: DEMO_BRANDS.map((b) => b.name) });
+  log.info('demo_data_seeded', { brands: DEMO_BRANDS.map((b) => b.slug) });
 }

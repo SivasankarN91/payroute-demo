@@ -18,17 +18,16 @@ import {
   updateAccount,
   updateBrand,
 } from '../configRepo.js';
-import { getEvents, getPayment, getRefunds, listPayments, toApi } from '../repo.js';
-import { approvePayment, refundPayment, rejectPayment } from '../paymentService.js';
-import { idempotent } from '../idempotency.js';
+import { getPayment, listPayments, toApi } from '../repo.js';
+import { listBrandUsers, resetBrandUserPassword } from '../identity.js';
+import { paymentDetail } from './detail.js';
 import { healthSnapshot, resetHealth } from '../routing.js';
 import { forgetToken, PspCallError, rawFetch } from '../pspClient.js';
-import { getNotifications } from '../notifier.js';
 import { runReconciliation } from './reconciliation.js';
 import { ALL_STATUSES } from '../stateMachine.js';
 
 /**
- * Management API (/manage/*): used by the Orchestration Console and the Back Office.
+ * Management API (/manage/*): used by the Orchestration Console (platform team).
  * Requires X-Admin-Token; X-Operator names the person acting (recorded on approvals/refunds).
  */
 export function manageRouter(db: Db, log: Logger) {
@@ -162,10 +161,10 @@ export function manageRouter(db: Db, log: Logger) {
   r.post(
     '/manage/brands',
     asyncHandler(async (req, res) => {
-      const { brand, apiKey } = await createBrand(db, req.body);
-      log.info('brand_created', { brandId: brand.id, operator: res.locals.operator });
-      // The API key is returned ONCE; only its hash is stored.
-      res.status(201).json({ ...publicBrand(brand, true), apiKey });
+      const { brand, apiKey, crmAdmin } = await createBrand(db, req.body);
+      log.info('brand_created', { brandId: brand.id, slug: brand.slug, operator: res.locals.operator });
+      // The API key and the CRM admin's first password are returned ONCE; only hashes are stored.
+      res.status(201).json({ ...publicBrand(brand, true), apiKey, crmAdmin: { ...crmAdmin.user, temporaryPassword: crmAdmin.temporaryPassword } });
     }),
   );
 
@@ -187,7 +186,26 @@ export function manageRouter(db: Db, log: Logger) {
     }),
   );
 
-  /* ---------------- transactions (back office) */
+  /** The brand's CRM logins (platform support can see them and reset a locked-out admin). */
+  r.get(
+    '/manage/brands/:id/crm-users',
+    asyncHandler(async (req, res) => {
+      const b = await getBrand(db, req.params.id);
+      if (!b) throw new ApiError(404, 'BRAND_NOT_FOUND', `Brand ${req.params.id} not found`);
+      res.json({ data: await listBrandUsers(db, b.id) });
+    }),
+  );
+
+  r.post(
+    '/manage/brands/:id/crm-users/:userId/reset-password',
+    asyncHandler(async (req, res) => {
+      const out = await resetBrandUserPassword(db, req.params.id, req.params.userId);
+      log.warn('crm_password_reset_by_platform', { brandId: req.params.id, userId: out.user.id, operator: res.locals.operator });
+      res.json(out);
+    }),
+  );
+
+  /* ---------------- transactions: cross-brand monitoring (read-only; brands act in their own CRM) */
 
   r.get(
     '/manage/payments',
@@ -212,50 +230,7 @@ export function manageRouter(db: Db, log: Logger) {
     asyncHandler(async (req, res) => {
       const p = await getPayment(db, req.params.id);
       if (!p) throw new ApiError(404, 'PAYMENT_NOT_FOUND', `Payment ${req.params.id} not found`);
-      const { rows: webhooks } = await db.query(
-        `SELECT psp, signature_valid, rejection_reason, result, received_at FROM webhook_events WHERE payment_id = $1 ORDER BY id`,
-        [p.id],
-      );
-      res.json({
-        ...toApi(p),
-        events: await getEvents(db, p.id),
-        refunds: await getRefunds(db, p.id),
-        notifications: await getNotifications(db, p.id),
-        webhooks: webhooks.map((w: any) => ({
-          pspAccountId: w.psp,
-          signatureValid: w.signature_valid,
-          rejectionReason: w.rejection_reason,
-          result: w.result,
-          receivedAt: new Date(w.received_at).toISOString(),
-        })),
-      });
-    }),
-  );
-
-  r.post(
-    '/manage/payments/:id/approve',
-    asyncHandler(async (req, res) => {
-      const p = await approvePayment(db, log, req.params.id, res.locals.operator, res.locals.requestId);
-      res.json(toApi(p));
-    }),
-  );
-
-  r.post(
-    '/manage/payments/:id/reject',
-    asyncHandler(async (req, res) => {
-      const p = await rejectPayment(db, log, req.params.id, res.locals.operator, req.body?.reason, res.locals.requestId);
-      res.json(toApi(p));
-    }),
-  );
-
-  r.post(
-    '/manage/payments/:id/refund',
-    idempotent(db, async (req, res) => {
-      const out = await refundPayment(db, log, req.params.id, req.body, {
-        initiatedBy: `backoffice:${res.locals.operator}`,
-        requestId: res.locals.requestId,
-      });
-      return { status: 201, body: { refund: out.refund, payment: toApi(out.payment) } };
+      res.json(await paymentDetail(db, p));
     }),
   );
 

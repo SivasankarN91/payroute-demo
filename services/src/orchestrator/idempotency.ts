@@ -21,8 +21,8 @@ export function idempotent(db: Db, handler: Handler) {
     const key = req.header('idempotency-key');
     if (!key) throw new ApiError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Idempotency-Key header is required');
     if (key.length > 255) throw new ApiError(400, 'IDEMPOTENCY_KEY_INVALID', 'Idempotency-Key is too long');
-    // Scoped per caller (brand or back office) and per endpoint.
-    const caller = res.locals.brand?.id ?? `backoffice`;
+    // Scoped per caller (brand, plus the signed-in customer or CRM user if any) and per endpoint.
+    const caller = [res.locals.brand?.id ?? 'platform', res.locals.customer?.id, res.locals.user?.id].filter(Boolean).join(':');
     const endpoint = `${caller} ${req.method} ${req.baseUrl}${req.path}`;
     const hash = crypto.createHash('sha256').update(JSON.stringify(req.body ?? {})).digest('hex');
 

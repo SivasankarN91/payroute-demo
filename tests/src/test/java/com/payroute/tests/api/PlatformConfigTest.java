@@ -51,8 +51,46 @@ public class PlatformConfigTest extends BaseApiTest {
                         "name", name,
                         "allowedOrigins", List.of("https://www.qa-brand.example", TestConfig.CLIENT_ORIGIN),
                         "callbackUrl", "https://api.qa-brand.example/callbacks",
-                        "pspAccountIds", accounts))
+                        "pspAccountIds", accounts,
+                        "crmAdmin", Map.of("name", "QA Admin", "email", "qa.admin@qa-brand.test")))
                 .post("/manage/brands").then().statusCode(201).extract().jsonPath();
+    }
+
+    @Test(description = "Onboarding a brand creates its CRM: a URL slug and a first CRM admin whose one-time password signs in")
+    public void onboardingCreatesTheBrandsCrm() {
+        String name = unique("QA Onboard");
+        JsonPath brand = createBrand(name, List.of(TestConfig.ALPHAPAY_ACCOUNT));
+        String slug = brand.getString("slug");
+        Assert.assertTrue(slug.startsWith("qa-onboard-"), "slug derived from the name: " + slug);
+        Assert.assertEquals(brand.getString("crmAdmin.role"), "ADMIN");
+        String tempPassword = brand.getString("crmAdmin.temporaryPassword");
+        Assert.assertNotNull(tempPassword, "first admin password is returned once");
+
+        String token = com.payroute.tests.support.PayRouteApi.crmLogin(slug, "qa.admin@qa-brand.test", tempPassword);
+        com.payroute.tests.support.PayRouteApi.unauthenticated().auth().oauth2(token).get("/crm/me")
+                .then().statusCode(200)
+                .body("brand.name", equalTo(name))
+                .body("user.role", equalTo("ADMIN"));
+        // A brand-new CRM starts empty: it can't see any other brand's data.
+        com.payroute.tests.support.PayRouteApi.unauthenticated().auth().oauth2(token).get("/crm/payments")
+                .then().statusCode(200).body("count", equalTo(0));
+        // The platform can list the brand's CRM logins (but never their passwords).
+        manage().get("/manage/brands/{id}/crm-users", brand.getString("id"))
+                .then().statusCode(200)
+                .body("data[0].email", equalTo("qa.admin@qa-brand.test"))
+                .body("data[0].passwordHash", org.hamcrest.Matchers.nullValue());
+    }
+
+    @Test(description = "A brand can't be onboarded without its first CRM admin")
+    public void brandNeedsCrmAdmin() {
+        manage().body(Map.of("name", unique("QA No Admin"))).post("/manage/brands")
+                .then().statusCode(400).body("error.code", equalTo("VALIDATION_ERROR"));
+    }
+
+    @Test(description = "Approvals belong to the brand's CRM: the platform console can no longer approve")
+    public void consoleCannotApprove() {
+        String id = com.payroute.tests.support.PayRouteApi.createWithdrawal(15, "USD");
+        manage().post("/manage/payments/{id}/approve", id).then().statusCode(404);
     }
 
     @Test(description = "Add PSP account with sandbox credentials + new brand -> the brand's deposit goes through the NEW account and its own webhook secret")
@@ -116,7 +154,7 @@ public class PlatformConfigTest extends BaseApiTest {
 
     @Test(description = "Brand names are unique (409)")
     public void duplicateBrandNameIsRejected() {
-        manage().body(Map.of("name", "Acme Trading")).post("/manage/brands").then().statusCode(409).body("error.code", equalTo("BRAND_EXISTS"));
+        manage().body(Map.of("name", "Acme Trading", "crmAdmin", Map.of("name", "Dup Admin", "email", "dup@acme.test"))).post("/manage/brands").then().statusCode(409).body("error.code", equalTo("BRAND_EXISTS"));
     }
 
     @Test(description = "PSP account validation: unknown provider, bad URL, bad limits are all reported")

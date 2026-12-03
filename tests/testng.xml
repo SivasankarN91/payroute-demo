@@ -8,6 +8,8 @@
         <classes>
             <class name="com.payroute.tests.api.PspOAuthTest"/>
             <class name="com.payroute.tests.api.BrandAccessTest"/>
+            <class name="com.payroute.tests.api.CustomerPortalTest"/>
+            <class name="com.payroute.tests.api.CrmTest"/>
             <class name="com.payroute.tests.api.PlatformConfigTest"/>
             <class name="com.payroute.tests.api.DepositTest"/>
             <class name="com.payroute.tests.api.WithdrawalTest"/>

@@ -25,15 +25,15 @@ import org.testng.annotations.Test;
  */
 public class RefundTest extends BaseApiTest {
 
-    @Test(description = "Back office refund: operator refunds part of a deposit; recorded as initiated by the operator")
-    public void backOfficePartialRefund() {
+    @Test(description = "CRM refund: the brand's CRM user refunds part of a deposit; recorded with their login")
+    public void crmPartialRefund() {
         String id = createSuccessfulDeposit(120, "USD").getString("id");
-        com.payroute.tests.support.PayRouteApi.backOfficeRefund(id, 20, newKey())
+        com.payroute.tests.support.PayRouteApi.crmRefund(id, 20, newKey())
                 .then().statusCode(201)
                 .body("payment.status", equalTo("SUCCESS"))
                 .body("payment.refundedAmount", money(20));
         io.restassured.path.json.JsonPath detail = awaitStatus(id, "SUCCESS");
-        Assert.assertEquals(detail.getString("refunds[0].initiatedBy"), "backoffice:qa.automation");
+        Assert.assertEquals(detail.getString("refunds[0].initiatedBy"), "crm:admin@acme-trading.test");
         Assert.assertEquals(detail.getList("events.to").get(detail.getList("events.to").size() - 1), "PARTIALLY_REFUNDED");
     }
 

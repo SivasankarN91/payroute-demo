@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PayRoute · Payment orchestration platform demo</title>
-  <meta name="description" content="A working payment orchestration platform (routing, failover, HMAC webhooks, approvals, refunds, reconciliation) with three portals and a 94-test automation suite.">
+  <meta name="description" content="A working payment orchestration platform (routing, failover, HMAC webhooks, approvals, refunds, reconciliation) with a platform console, per-brand CRMs and cashiers, and a 116-test automation suite.">
   <style>
     :root { --ink:#111827; --muted:#5b6475; --line:#e5e7eb; --bg:#f6f7fb; --c1:#4f46e5; --c2:#0f766e; --c3:#b45309; }
     * { box-sizing: border-box; }
@@ -33,6 +33,7 @@
     .card p { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
     .card ul { margin: 0 0 16px; padding-left: 18px; font-size: 14px; }
     .card .open { margin-top: auto; text-align: center; color: #fff; }
+    .card .cred { font-size: 12.5px; color: var(--muted); margin: 8px 0 0; text-align: center; }
     .t1 { background: var(--c1); } .t2 { background: var(--c2); } .t3 { background: var(--c3); }
     code { font-family: ui-monospace, Consolas, monospace; font-size: 13px; background: #eef2ff; padding: 1px 6px; border-radius: 5px; }
     ol.tour { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px 20px 20px 44px; margin: 0; }
@@ -65,7 +66,7 @@
       <div class="by" id="by"></div>
       <div class="btns">
         <a class="btn primary" href="#tour">Take the 2-minute tour</a>
-        <a class="btn ghost" href="./portal/">Open the Client Portal</a>
+        <a class="btn ghost" href="./portal/acme-trading/">Open a brand's cashier</a>
         <a class="btn ghost hidden-if-empty" id="gh" target="_blank" rel="noopener">Source code &amp; tests</a>
       </div>
       <div class="wake"><b>Note:</b> this runs on a free server that sleeps when idle. The first load can take up to a minute, and demo data resets when it wakes.</div>
@@ -74,57 +75,59 @@
 
   <main class="wrap">
     <section>
-      <h2>Three portals, one platform</h2>
-      <p class="sub">They are separate apps that talk to the same orchestrator API, like in a real payments company.</p>
+      <h2>One platform, three kinds of users</h2>
+      <p class="sub">Like a real payments company: the platform team onboards brands, and every brand gets its own CRM and its own customer cashier.</p>
       <div class="cards">
         <div class="card">
           <span class="tag t1">Platform team</span>
           <h3>Orchestration Console</h3>
-          <p>Configure the platform.</p>
+          <p>Run the platform for all brands.</p>
           <ul>
-            <li>Add a PSP account and generate sandbox credentials</li>
-            <li>Create a brand (client): allowed origins, callback URL, which PSPs it may use</li>
-            <li>API key shown once, can be rotated</li>
+            <li><b>Onboard a brand</b>: creates its CRM with a first admin login, its client portal and its API key</li>
+            <li>Add PSP accounts (sandbox credentials) and assign them to brands</li>
+            <li>Monitor every brand's transactions, PSP health and reconciliation</li>
           </ul>
           <a class="btn open t1" href="./console/">Open Console</a>
+          <p class="cred">Any name + admin token <code class="tok">demo-admin-token</code></p>
         </div>
         <div class="card">
-          <span class="tag t2">Brand's customer</span>
+          <span class="tag t3">A brand's staff</span>
+          <h3>Brand CRM (back office)</h3>
+          <p>One per brand, e.g. Acme Trading's own CRM.</p>
+          <ul>
+            <li>Customers: add, block, and set <b>KYC</b> (withdrawals need Verified)</li>
+            <li>Approve or reject withdrawals; refund deposits</li>
+            <li>CRM users with Admin / Agent roles; sees only its own brand</li>
+          </ul>
+          <a class="btn open t3" href="./crm/acme-trading/">Open Acme Trading CRM</a>
+          <p class="cred"><code>admin@acme-trading.test</code> / <code>demo1234</code></p>
+        </div>
+        <div class="card">
+          <span class="tag t2">A brand's customers</span>
           <h3>Client Portal (cashier)</h3>
-          <p>Pay in or pay out as a customer of a brand.</p>
+          <p>One per brand, where end users sign up and pay.</p>
           <ul>
-            <li>Only that brand's PSPs are offered</li>
-            <li>Pick a PSP, or <b>Auto</b> for smart routing with failover</li>
-            <li>Live status + the signed callbacks the brand receives</li>
+            <li>Sign up or sign in; deposit right away</li>
+            <li>Pick a payment method, or <b>Auto</b> for smart routing with failover</li>
+            <li>Withdraw once the brand has verified your KYC</li>
           </ul>
-          <a class="btn open t2" href="./portal/">Open Client Portal</a>
-        </div>
-        <div class="card">
-          <span class="tag t3">Payments operations</span>
-          <h3>Back Office</h3>
-          <p>Run the money side.</p>
-          <ul>
-            <li>Approve or reject withdrawals (with reason)</li>
-            <li>Refund a transaction, partially or fully</li>
-            <li>See routing attempts, history, webhooks; reconcile with PSPs</li>
-          </ul>
-          <a class="btn open t3" href="./backoffice/">Open Back Office</a>
+          <a class="btn open t2" href="./portal/acme-trading/">Open Acme Trading cashier</a>
+          <p class="cred"><code>alex@example.test</code> / <code>demo1234</code> (KYC verified)</p>
         </div>
       </div>
-      <p class="sub" style="margin-top:14px">Console and Back Office sign-in: any name + admin token <code id="tok">demo-admin-token</code> (public demo value).</p>
     </section>
 
     <section id="tour">
-      <h2>2-minute guided tour</h2>
-      <p class="sub">Open each link in a new tab and follow along.</p>
+      <h2>3-minute guided tour</h2>
+      <p class="sub">Open each link in a new tab and follow along. Demo password everywhere: <code>demo1234</code>.</p>
       <ol class="tour">
-        <li><a href="./portal/" target="_blank" rel="noopener">Client Portal</a> → <b>Use demo brand: Acme Trading</b> → keep 100 USD, pick <b>BetaPay</b> → <b>Deposit</b>. It goes PENDING, then SUCCESS once BetaPay's HMAC-signed webhook arrives. The brand's signed callbacks appear on the right.</li>
-        <li>Switch to <b>Withdraw</b> → request 40 USD. It shows <i>Awaiting approval</i>: nothing has gone to a PSP yet.</li>
-        <li><a href="./backoffice/" target="_blank" rel="noopener">Back Office</a> → sign in → <b>Approvals</b> → <b>Approve</b>. The withdrawal is routed and the customer sees SUCCESS.</li>
-        <li>Back Office → <b>Transactions</b> → open the deposit → <b>Refund 30</b>. Refunded amount and state history update.</li>
-        <li>Break AlphaPay below (<b>HTTP 500</b>), then deposit with <b>Auto</b>. In the Back Office the routing attempts show <code>alphapay HTTP_5XX → betapay ACCEPTED</code>.</li>
-        <li><a href="./console/" target="_blank" rel="noopener">Console</a> → <b>PSP accounts → Add</b> (Generate sandbox credentials) → <b>Brands → New brand</b> with it. Paste the new API key in the Client Portal ("Switch brand"): only that PSP is offered.</li>
-        <li>Back Office → <b>Reconciliation</b>: orchestrator vs PSP records, with any breaks listed.</li>
+        <li><a href="./portal/acme-trading/" target="_blank" rel="noopener">Acme cashier</a> → <b>Create account</b> with any email. Deposit 100 USD, picking <b>BetaPay</b>. It goes PENDING, then SUCCESS once BetaPay's HMAC-signed webhook arrives.</li>
+        <li>Switch to <b>Withdraw</b>. It's locked: your KYC is <i>Pending</i>.</li>
+        <li><a href="./crm/acme-trading/" target="_blank" rel="noopener">Acme CRM</a> → sign in as <code>agent@acme-trading.test</code> → <b>Customers</b> → you → set KYC to <b>Verified</b>. The cashier unlocks withdrawals by itself.</li>
+        <li>Request a 40 USD withdrawal. In the CRM → <b>Approvals</b> → <b>Approve</b>: it is routed to a PSP and you see SUCCESS.</li>
+        <li>CRM → <b>Transactions</b> → your deposit → <b>Refund 30</b>. Refunded amount and state history update.</li>
+        <li>Break AlphaPay below (<b>HTTP 500</b>), deposit with <b>Auto</b>: the transaction shows <code>alphapay HTTP_5XX → betapay ACCEPTED</code>.</li>
+        <li><a href="./console/" target="_blank" rel="noopener">Console</a> → <b>Brands → Onboard brand</b>. Your new brand gets its own CRM (sign in with the one-time password shown) and its own empty cashier.</li>
       </ol>
     </section>
 
@@ -150,18 +153,18 @@
     <section>
       <h2>What's inside</h2>
       <div class="stats">
-        <div class="stat"><b>94</b><span>automated test runs (TestNG)</span></div>
-        <div class="stat"><b>88</b><span>API tests · REST Assured</span></div>
+        <div class="stat"><b>116</b><span>automated test runs (TestNG)</span></div>
+        <div class="stat"><b>110</b><span>API tests · REST Assured</span></div>
         <div class="stat"><b>6</b><span>UI journeys · Selenium POM</span></div>
-        <div class="stat"><b>27</b><span>Postman requests</span></div>
+        <div class="stat"><b>33</b><span>Postman requests</span></div>
       </div>
       <div class="grid2">
         <div class="box"><h3>Platform (TypeScript / Node / PostgreSQL)</h3><ul>
           <li>Routing by brand, currency, amount limits and priority, with failover and a circuit breaker</li>
           <li>Idempotency-Key on every money movement</li>
           <li>OAuth 2.0 client credentials to PSPs; HMAC-SHA256 webhooks with replay protection</li>
-          <li>Withdrawal approvals, partial/full refunds, guarded state machine</li>
-          <li>Per-brand API keys (hashed), allowed origins, signed callbacks</li>
+          <li>Per-brand CRM: customers, KYC gate, withdrawal approvals, refunds, Admin/Agent roles</li>
+          <li>Brand isolation, hashed API keys and passwords, sessions, allowed origins, signed callbacks</li>
           <li>Daily reconciliation; crypto PSP settling KRW in USD</li>
         </ul></div>
         <div class="box"><h3>Quality engineering (Java 17)</h3><ul>
@@ -191,14 +194,14 @@
       document.getElementById('by').innerHTML = by;
       var gh = document.getElementById('gh');
       if (S.github) gh.href = S.github; else gh.style.display = 'none';
-      document.getElementById('tok').textContent = S.adminToken || 'demo-admin-token';
+      document.querySelectorAll('.tok').forEach(function (el) { el.textContent = S.adminToken || 'demo-admin-token'; });
       document.getElementById('api').textContent = location.origin + '/api';
 
       var MODES = [['NORMAL', 'Normal'], ['HTTP_500', 'HTTP 500'], ['TIMEOUT', 'Timeout'], ['DECLINE', 'Decline'], ['WRONG_SIGNING_KEY', 'Wrong signing key']];
       var box = document.getElementById('modes'), status = document.getElementById('mode-status');
       function render(current) {
         box.innerHTML = MODES.map(function (m) { return '<button data-mode="' + m[0] + '" class="' + (m[0] === current ? 'on' : '') + '">' + m[1] + '</button>'; }).join('');
-        status.innerHTML = current === 'NORMAL' ? 'AlphaPay is healthy.' : 'AlphaPay is now <b>' + esc(current) + '</b>. Make an <b>Auto</b> deposit in the <a href="./portal/" target="_blank" rel="noopener">Client Portal</a>, then check its routing attempts in the <a href="./backoffice/#/transactions" target="_blank" rel="noopener">Back Office</a>.';
+        status.innerHTML = current === 'NORMAL' ? 'AlphaPay is healthy.' : 'AlphaPay is now <b>' + esc(current) + '</b>. Make an <b>Auto</b> deposit in the <a href="./portal/acme-trading/" target="_blank" rel="noopener">Acme cashier</a>, then check its routing attempts in the <a href="./crm/acme-trading/#/transactions" target="_blank" rel="noopener">Acme CRM</a>.';
       }
       fetch('psp/alphapay/_sim/mode').then(function (r) { return r.json(); }).then(function (d) { render(d.mode); }).catch(function () { status.textContent = 'Server is waking up… refresh in a moment.'; });
       box.addEventListener('click', function (e) {

@@ -43,12 +43,12 @@ public class WithdrawalTest extends BaseApiTest {
         approve(id).then().statusCode(200)
                 .body("status", equalTo("PENDING"))
                 .body("pspAccountId", equalTo(TestConfig.ALPHAPAY_ACCOUNT))
-                .body("approval.decidedBy", equalTo("qa.automation"));
+                .body("approval.decidedBy", equalTo("admin@acme-trading.test"));
 
         JsonPath done = awaitStatus(id, "SUCCESS");
         List<String> history = done.getList("events.to");
         Assert.assertEquals(history, List.of("AWAITING_APPROVAL", "APPROVED", "PENDING", "SUCCESS"));
-        Assert.assertEquals(done.getString("events[1].source"), "backoffice:qa.automation");
+        Assert.assertEquals(done.getString("events[1].source"), "crm:admin@acme-trading.test");
     }
 
     @Test(description = "Reject with a reason: REJECTED, reason stored, no PSP ever called")
@@ -57,7 +57,7 @@ public class WithdrawalTest extends BaseApiTest {
         reject(id, "KYC documents expired").then().statusCode(200)
                 .body("status", equalTo("REJECTED"))
                 .body("approval.reason", equalTo("KYC documents expired"))
-                .body("approval.decidedBy", equalTo("qa.automation"))
+                .body("approval.decidedBy", equalTo("admin@acme-trading.test"))
                 .body("routingAttempts", empty());
     }
 

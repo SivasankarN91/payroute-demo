@@ -13,7 +13,18 @@ public final class TestConfig {
     public static final String ORCHESTRATOR_URL = prop("orchestrator.url", "http://localhost:8080");
     public static final String CONSOLE_URL = prop("console.url", "http://localhost:3000");
     public static final String CLIENT_PORTAL_URL = prop("client.url", "http://localhost:3001");
-    public static final String BACKOFFICE_URL = prop("backoffice.url", "http://localhost:3002");
+    /** Base of the per-brand CRMs: a brand's CRM is CRM_URL + "<brand-slug>/". */
+    public static final String CRM_URL = prop("crm.url", "http://localhost:3002");
+
+    /** Seeded demo identities (see services/src/shared/demo.ts); FAKE, public demo password. */
+    public static final String DEMO_PASSWORD = prop("demo.password", "demo1234");
+    public static final String ACME_SLUG = "acme-trading";
+    public static final String NOVA_SLUG = "nova-games";
+    public static final String ACME_CRM_ADMIN = "admin@acme-trading.test";
+    public static final String ACME_CRM_AGENT = "agent@acme-trading.test";
+    public static final String NOVA_CRM_ADMIN = "admin@nova-games.test";
+    public static final String ACME_CUSTOMER_VERIFIED = "alex@example.test"; // cus_acme_alex, KYC VERIFIED
+    public static final String ACME_CUSTOMER_VERIFIED_ID = "cus_acme_alex";
 
     /** Seeded demo brands. Acme Trading uses all 3 PSP accounts; Nova Games only AlphaPay + CryptoPay. */
     public static final String ACME_API_KEY = prop("acme.apiKey", "pk_test_demo_acme_trading_0001");

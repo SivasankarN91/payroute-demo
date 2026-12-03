@@ -9,6 +9,8 @@ import { notifyBrand } from './notifier.js';
 import { paymentsRouter } from './routes/payments.js';
 import { webhooksRouter } from './routes/webhooks.js';
 import { manageRouter } from './routes/manage.js';
+import { crmRouter } from './routes/crm.js';
+import { customerRouter } from './routes/customer.js';
 
 /** Builds the orchestrator Express app (DB ready, demo data seeded). server.ts / hosted.ts decide where it listens. */
 export async function createOrchestratorApp(): Promise<{ app: express.Express; db: Db }> {
@@ -39,11 +41,15 @@ export async function createOrchestratorApp(): Promise<{ app: express.Express; d
       service: 'PayRoute orchestrator',
       merchantApi: ['GET /brand', 'GET /payment-methods', 'POST /payments/deposit', 'POST /payments/withdrawal', 'POST /payments/:id/refund', 'GET /payments/:id'],
       managementApi: '/manage/* (X-Admin-Token)',
+      crmApi: '/crm/* (Bearer token from POST /crm/login)',
+      customerApi: '/customer/* (Bearer token from POST /customer/login or /customer/signup)',
     }),
   );
 
-  app.use(paymentsRouter(db, log));
-  app.use(manageRouter(db, log));
+  app.use(customerRouter(db, log)); // /customer/*  a brand's client portal (signed-in end users)
+  app.use(crmRouter(db, log)); //      /crm/*       a brand's own CRM / back office
+  app.use(manageRouter(db, log)); //   /manage/*    platform Orchestration Console
+  app.use(paymentsRouter(db, log)); // merchant API (brand server-to-server, X-Api-Key)
   app.use((_req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } }));
   app.use(errorHandler(log));
   return { app, db };

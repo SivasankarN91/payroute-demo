@@ -14,7 +14,7 @@ const procs = [
   { name: 'orchestrator', script: 'dist/orchestrator/server.js', env: {} },
   { name: 'console', script: 'dist/portals/server.js', env: { PORTAL: 'console' } },
   { name: 'client', script: 'dist/portals/server.js', env: { PORTAL: 'client' } },
-  { name: 'backoffice', script: 'dist/portals/server.js', env: { PORTAL: 'backoffice' } },
+  { name: 'crm', script: 'dist/portals/server.js', env: { PORTAL: 'crm' } },
 ];
 
 const children = procs.map(({ name, script, env }) => {
@@ -35,8 +35,8 @@ setTimeout(() => {
   console.log(`
   PayRoute is up:
     Orchestration Console  http://localhost:3000   (admin token: demo-admin-token)
-    Client Portal          http://localhost:3001
-    Back Office            http://localhost:3002   (admin token: demo-admin-token)
+    Client portals         http://localhost:3001/acme-trading/   (alex@example.test / demo1234)
+    Brand CRMs             http://localhost:3002/acme-trading/   (admin@acme-trading.test / demo1234)
     Orchestrator API       http://localhost:8080
 `);
 }, 2500);

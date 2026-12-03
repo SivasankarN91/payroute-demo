@@ -15,6 +15,8 @@ export interface PaymentRow {
   requested_psp_account_id: string | null;
   psp_account_id: string | null;
   psp_account_name?: string | null;
+  customer_name?: string | null;
+  customer_email?: string | null;
   psp: string | null;
   psp_reference: string | null;
   decided_by: string | null;
@@ -56,6 +58,8 @@ export function toApi(row: PaymentRow) {
     amount: Number(row.amount),
     currency: row.currency.trim(),
     customerId: row.customer_id,
+    customerName: row.customer_name ?? null,
+    customerEmail: row.customer_email ?? null,
     description: row.description,
     requestedPspAccountId: row.requested_psp_account_id,
     routingMode: row.requested_psp_account_id ? 'SELECTED' : 'AUTO',
@@ -84,8 +88,9 @@ export function toApi(row: PaymentRow) {
   };
 }
 
-const SELECT = `SELECT p.*, a.name AS psp_account_name, b.name AS brand_name
-  FROM payments p LEFT JOIN psp_accounts a ON a.id = p.psp_account_id LEFT JOIN brands b ON b.id = p.brand_id`;
+const SELECT = `SELECT p.*, a.name AS psp_account_name, b.name AS brand_name, c.name AS customer_name, c.email AS customer_email
+  FROM payments p LEFT JOIN psp_accounts a ON a.id = p.psp_account_id LEFT JOIN brands b ON b.id = p.brand_id
+  LEFT JOIN customers c ON c.id = p.customer_id AND c.brand_id = p.brand_id`;
 
 export async function getPayment(db: Db, id: string): Promise<PaymentRow | null> {
   const { rows } = await db.query<PaymentRow>(`${SELECT} WHERE p.id = $1`, [id]);
@@ -205,7 +210,9 @@ export async function listPayments(db: Db, f: PaymentFilter): Promise<PaymentRow
   eq('p.customer_id', f.customerId);
   if (f.q) {
     params.push(`%${f.q.toLowerCase()}%`);
-    where.push(`(lower(p.id) LIKE $${params.length} OR lower(coalesce(p.customer_id,'')) LIKE $${params.length} OR lower(coalesce(p.psp_reference,'')) LIKE $${params.length})`);
+    where.push(
+      `(lower(p.id) LIKE $${params.length} OR lower(coalesce(p.customer_id,'')) LIKE $${params.length} OR lower(coalesce(p.psp_reference,'')) LIKE $${params.length} OR lower(coalesce(c.email,'')) LIKE $${params.length})`,
+    );
   }
   params.push(Math.min(Math.max(f.limit ?? 50, 1), 500));
   const { rows } = await db.query<PaymentRow>(

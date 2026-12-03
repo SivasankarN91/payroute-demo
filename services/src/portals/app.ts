@@ -2,45 +2,71 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLogger } from '../shared/logger.js';
+import { DEMO_BRANDS, DEMO_PASSWORD } from '../shared/demo.js';
 
 /**
- * Serves one of the three browser apps (plain HTML + JS, no build step). Each one talks to the
- * orchestrator API directly from the browser, exactly like a real separate frontend would:
- *   console     Orchestration Console   (management API)
- *   client      Client Portal / cashier (merchant API, brand API key + allowed origin)
- *   backoffice  Back Office             (management API)
- * The client portal app also acts as the demo brand's backend for status callbacks:
- *   POST callbacks  receives the orchestrator's signed callbacks; GET callbacks/log lists them.
- * All asset URLs in the pages are relative, so an app works at "/" (own port) or under a path
- * prefix such as "/portal/" (single-URL hosted mode).
+ * Serves one of the three browser apps (plain HTML + JS, no build step). Each talks to the
+ * orchestrator API from the browser, exactly like a real separate frontend would:
+ *   console  Orchestration Console      platform team   (management API, admin token)
+ *   client   Client Portal / cashier    a brand's customers, at <base>/<brand-slug>/  (customer API)
+ *   crm      CRM / back office          a brand's staff,     at <base>/<brand-slug>/  (CRM API)
+ * The client portal app also stands in for the brands' own backends and receives their signed
+ * status callbacks at POST <base>/callbacks.
+ * Asset URLs in the pages are relative, so an app works at "/" (its own port) or under a prefix
+ * such as "/portal/" (single-URL hosted mode).
  */
-export type PortalName = 'console' | 'client' | 'backoffice';
+export type PortalName = 'console' | 'client' | 'crm';
 
 export interface PortalOptions {
   apiUrl: string; // what the BROWSER uses to reach the API (absolute URL or same-origin path like "/api")
-  links: { console: string; client: string; backoffice: string; home?: string };
+  basePath: string; // where this app is mounted, e.g. "/" or "/portal/" (used to find the brand slug in the URL)
+  links: { console: string; client: string; crm: string; home?: string };
   demoMode: boolean;
   adminToken: string;
-  publicDemo?: boolean; // shown as a banner in hosted mode
+  publicDemo?: boolean; // shown as a pill in hosted mode
 }
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../portals');
+const RESERVED = new Set(['shared', 'callbacks', 'health']);
 
 export function createPortalApp(portal: PortalName, opts: PortalOptions): express.Express {
   const log = createLogger(`portal-${portal}`);
   const app = express();
   app.disable('x-powered-by');
 
+  // <base>/<brand-slug>/... serves the same app; the page reads the slug from its own URL.
+  if (portal !== 'console') {
+    app.use((req, res, next) => {
+      const m = req.path.match(/^\/([a-z0-9][a-z0-9-]*)(\/.*)?$/);
+      if (!m || RESERVED.has(m[1])) return next();
+      const query = req.url.slice(req.path.length);
+      if (!m[2]) return res.redirect(302, `${req.baseUrl}/${m[1]}/${query}`);
+      req.url = m[2] + query;
+      next();
+    });
+  }
+
   app.get('/config.js', (_req, res) => {
-    const cfg: Record<string, unknown> = { portal, apiUrl: opts.apiUrl, links: opts.links, publicDemo: !!opts.publicDemo };
-    if (opts.demoMode && portal === 'client') {
-      // FAKE demo keys seeded by the orchestrator, so the cashier works out of the box.
-      cfg.demoBrands = [
-        { name: 'Acme Trading', apiKey: 'pk_test_demo_acme_trading_0001' },
-        { name: 'Nova Games', apiKey: 'pk_test_demo_nova_games_0002' },
-      ];
+    const cfg: Record<string, unknown> = {
+      portal,
+      apiUrl: opts.apiUrl,
+      basePath: opts.basePath,
+      links: opts.links,
+      publicDemo: !!opts.publicDemo,
+    };
+    if (opts.demoMode) {
+      // FAKE demo identities seeded by the orchestrator, shown as sign-in hints.
+      cfg.demo = {
+        password: DEMO_PASSWORD,
+        brands: DEMO_BRANDS.map((b) => ({
+          name: b.name,
+          slug: b.slug,
+          crmUsers: b.crmUsers.map((u) => ({ email: u.email, role: u.role })),
+          customers: b.customers.map((c) => ({ email: c.email, name: c.name, kycStatus: c.kycStatus })),
+        })),
+      };
+      if (portal === 'console') cfg.demoAdminToken = opts.adminToken;
     }
-    if (opts.demoMode && portal !== 'client') cfg.demoAdminToken = opts.adminToken;
     res.type('application/javascript').send(`window.PAYROUTE_CONFIG = ${JSON.stringify(cfg)};`);
   });
 

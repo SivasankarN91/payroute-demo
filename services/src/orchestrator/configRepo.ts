@@ -3,6 +3,7 @@ import type { Db } from './db.js';
 import { ApiError } from '../shared/http.js';
 import type { AmountLimit, PaymentType } from '../shared/pspProfiles.js';
 import { config, PROVIDERS } from './config.js';
+import { createBrandUser, slugify, validateEmail, type BrandUser } from './identity.js';
 
 /* ------------------------------------------------------------------ PSP accounts */
 
@@ -190,6 +191,7 @@ export async function updateAccount(db: Db, id: string, body: any): Promise<PspA
 export interface Brand {
   id: string;
   name: string;
+  slug: string;
   status: 'ACTIVE' | 'DISABLED';
   apiKeyPrefix: string;
   allowedOrigins: string[];
@@ -219,6 +221,7 @@ async function assignments(db: Db, brandIds: string[]): Promise<Map<string, stri
 const toBrand = (r: any, accountIds: string[]): Brand => ({
   id: r.id,
   name: r.name,
+  slug: r.slug,
   status: r.status,
   apiKeyPrefix: r.api_key_prefix,
   allowedOrigins: r.allowed_origins ?? [],
@@ -232,6 +235,7 @@ const toBrand = (r: any, accountIds: string[]): Brand => ({
 export const publicBrand = (b: Brand, withSecret = false) => ({
   id: b.id,
   name: b.name,
+  slug: b.slug,
   status: b.status,
   apiKeyPrefix: b.apiKeyPrefix,
   allowedOrigins: b.allowedOrigins,
@@ -256,6 +260,12 @@ export async function getBrand(db: Db, id: string): Promise<Brand | null> {
 
 export async function getBrandByApiKey(db: Db, apiKey: string): Promise<Brand | null> {
   const { rows } = await db.query('SELECT * FROM brands WHERE api_key_hash = $1', [hashKey(apiKey)]);
+  if (!rows[0]) return null;
+  return toBrand(rows[0], (await assignments(db, [rows[0].id])).get(rows[0].id) ?? []);
+}
+
+export async function getBrandBySlug(db: Db, slug: string): Promise<Brand | null> {
+  const { rows } = await db.query('SELECT * FROM brands WHERE slug = $1', [String(slug ?? '').toLowerCase()]);
   if (!rows[0]) return null;
   return toBrand(rows[0], (await assignments(db, [rows[0].id])).get(rows[0].id) ?? []);
 }
@@ -318,24 +328,49 @@ async function setAssignments(db: Db, brandId: string, accountIds: string[]) {
   }
 }
 
+/**
+ * Creating a brand = onboarding a client: it gets an API key, a URL slug for its CRM and client
+ * portal, and its first CRM admin (body.crmAdmin = {name, email}; a one-time password is generated
+ * unless fixed.crmAdminPassword is given, as for the seeded demo brands).
+ */
 export async function createBrand(
   db: Db,
   body: any,
-  fixed?: { id?: string; apiKey?: string; callbackSecret?: string },
-): Promise<{ brand: Brand; apiKey: string }> {
+  fixed?: { id?: string; apiKey?: string; callbackSecret?: string; slug?: string; crmAdminId?: string; crmAdminPassword?: string },
+): Promise<{ brand: Brand; apiKey: string; crmAdmin: { user: BrandUser; temporaryPassword: string | null } }> {
   await enforceDemoLimit(db, 'brands', config.publicDemoMaxBrands);
   const v = await validateBrandInput(db, body);
+  const admin = body?.crmAdmin;
+  if (!admin || typeof admin !== 'object') {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid brand', ['crmAdmin {name, email} is required: every brand gets its own CRM with a first admin']);
+  }
+  const adminEmail = validateEmail(admin.email);
+  if (typeof admin.name !== 'string' || admin.name.trim().length < 2) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid brand', ['crmAdmin.name is required (min 2 characters)']);
+  }
   const dup = await db.query('SELECT 1 FROM brands WHERE lower(name) = lower($1)', [v.name]);
   if (dup.rows.length) throw new ApiError(409, 'BRAND_EXISTS', `A brand named "${v.name}" already exists`);
+
+  // URL slug from the name, made unique: "Acme Trading" -> acme-trading, acme-trading-2, ...
+  const base = fixed?.slug ?? (slugify(v.name) || 'brand');
+  let slug = base;
+  for (let i = 2; (await db.query('SELECT 1 FROM brands WHERE slug = $1', [slug])).rows.length; i++) slug = `${base}-${i}`;
+
   const id = fixed?.id ?? `brd_${crypto.randomBytes(8).toString('hex')}`;
   const apiKey = fixed?.apiKey ?? newApiKey();
   await db.query(
-    `INSERT INTO brands (id, name, status, api_key_hash, api_key_prefix, allowed_origins, callback_url, callback_secret)
-     VALUES ($1,$2,$3,$4,$5,$6::text::jsonb,$7,$8)`,
-    [id, v.name, v.status, hashKey(apiKey), apiKey.slice(0, 12), JSON.stringify(v.allowedOrigins), v.callbackUrl, fixed?.callbackSecret ?? newCallbackSecret()],
+    `INSERT INTO brands (id, name, slug, status, api_key_hash, api_key_prefix, allowed_origins, callback_url, callback_secret)
+     VALUES ($1,$2,$3,$4,$5,$6,$7::text::jsonb,$8,$9)`,
+    [id, v.name, slug, v.status, hashKey(apiKey), apiKey.slice(0, 12), JSON.stringify(v.allowedOrigins), v.callbackUrl, fixed?.callbackSecret ?? newCallbackSecret()],
   );
   await setAssignments(db, id, v.pspAccountIds);
-  return { brand: (await getBrand(db, id))!, apiKey };
+  const crmAdmin = await createBrandUser(
+    db,
+    id,
+    { email: adminEmail, name: admin.name, role: 'ADMIN', password: fixed?.crmAdminPassword },
+    { id: fixed?.crmAdminId },
+  );
+  return { brand: (await getBrand(db, id))!, apiKey, crmAdmin };
 }
 
 export async function updateBrand(db: Db, id: string, body: any): Promise<Brand> {

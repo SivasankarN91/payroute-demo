@@ -6,8 +6,11 @@ import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.support.ui.ExpectedConditions;
 
-/** Orchestration Console: create / view a brand. */
+/** Orchestration Console: onboard a brand (creates its CRM, first CRM admin and API key). */
 public class ConsoleBrandPage extends BasePage {
+
+    /** One-time credentials shown after onboarding. */
+    public record Onboarded(String brandId, String crmUrl, String crmAdminEmail, String crmAdminPassword, String apiKey, String portalUrl) {}
 
     public ConsoleBrandPage(WebDriver driver) {
         super(driver);
@@ -24,13 +27,9 @@ public class ConsoleBrandPage extends BasePage {
         return this;
     }
 
-    public ConsoleBrandPage allowedOrigins(String... origins) {
-        type(By.id("brand-origins"), String.join("\n", origins));
-        return this;
-    }
-
-    public ConsoleBrandPage callbackUrl(String url) {
-        type(By.id("brand-callback"), url);
+    public ConsoleBrandPage crmAdmin(String name, String email) {
+        type(By.id("crm-admin-name"), name);
+        type(By.id("crm-admin-email"), email);
         return this;
     }
 
@@ -40,23 +39,25 @@ public class ConsoleBrandPage extends BasePage {
         return this;
     }
 
-    /** Submits the form and returns the API key that is shown once. */
-    public String createAndReadApiKey() {
+    public Onboarded onboard() {
         clickable(testId("brand-save")).click();
-        return visible(testId("api-key-value")).getText().trim();
+        visible(testId("onboarding-panel"));
+        wait.until(ExpectedConditions.urlMatches(".*#/brands/brd_[0-9a-f]+$"));
+        String url = driver.getCurrentUrl();
+        return new Onboarded(
+                url.substring(url.lastIndexOf('/') + 1),
+                visible(testId("onboarding-crm-url")).getAttribute("href"),
+                visible(testId("crm-admin-email")).getText().trim(),
+                visible(testId("crm-admin-password")).getText().trim(),
+                visible(testId("api-key-value")).getText().trim(),
+                visible(testId("onboarding-portal-url")).getAttribute("href"));
     }
 
-    public boolean isApiKeyPanelShown() {
-        return !all(testId("api-key-panel")).isEmpty();
+    public boolean isOnboardingPanelShown() {
+        return !all(testId("onboarding-panel")).isEmpty();
     }
 
     public String keyPrefix() {
         return visible(testId("brand-key-prefix")).getText().replace("…", "").trim();
-    }
-
-    public String currentBrandId() {
-        wait.until(ExpectedConditions.urlMatches(".*#/brands/brd_[0-9a-f]+$"));
-        String url = driver.getCurrentUrl();
-        return url.substring(url.lastIndexOf('/') + 1);
     }
 }
